@@ -46,16 +46,16 @@ repositories {
 
 dependencies {
     constraints {
-        implementation("org.asynchttpclient:async-http-client:3.0.10") {
+        implementation("org.asynchttpclient:async-http-client:3.0.14") {
             because("avoid known credential and cookie leakage issues in older async-http-client versions")
         }
-        implementation("io.netty:netty-codec-http:4.2.16.Final") {
+        implementation("io.netty:netty-codec-http:4.2.17.Final") {
             because("avoid known Netty HTTP/1.x security issues in older transitive versions")
         }
-        implementation("io.netty:netty-codec-http2:4.2.16.Final") {
+        implementation("io.netty:netty-codec-http2:4.2.17.Final") {
             because("avoid known Netty HTTP/2 security issues in older transitive versions")
         }
-        implementation("com.fasterxml.jackson.core:jackson-core:2.21.1") {
+        implementation("com.fasterxml.jackson.core:jackson-core:2.21.7") {
             because("avoid known jackson-core async parser DoS issues in older transitive versions")
         }
     }
@@ -102,7 +102,7 @@ dependencies {
     implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
     implementation("io.ktor:ktor-server-content-negotiation-jvm:$ktorVersion")
 
-    testImplementation("io.insert-koin:koin-test:4.1.1")
+    testImplementation("io.insert-koin:koin-test:$koinVersion")
     testImplementation("de.flapdoodle.embed:de.flapdoodle.embed.mongo:4.24.0")
     testImplementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
