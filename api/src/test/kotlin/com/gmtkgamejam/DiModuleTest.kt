@@ -26,7 +26,7 @@ class DiModuleTest {
         @BeforeClass
         @JvmStatic
         fun startMongo() {
-            mongod = Mongod.instance().start(Version.Main.V7_0)
+            mongod = Mongod.instance().start(Version.Main.V8_0)
             val addr = mongod.current().serverAddress
             mongoUrl = "mongodb://${addr.host}:${addr.port}"
         }

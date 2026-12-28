@@ -49,7 +49,7 @@ class MongoRepositoriesIntegrationTest {
         @BeforeClass
         @JvmStatic
         fun startMongo() {
-            mongod = Mongod.instance().start(Version.Main.V7_0)
+            mongod = Mongod.instance().start(Version.Main.V8_0)
             val addr = mongod.current().serverAddress
             client = MongoClient.create("mongodb://${addr.host}:${addr.port}")
         }
