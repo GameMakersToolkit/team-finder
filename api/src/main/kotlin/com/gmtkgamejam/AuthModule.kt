@@ -3,14 +3,14 @@ package com.gmtkgamejam
 import com.auth0.jwt.JWT
 import com.auth0.jwt.JWTVerifier
 import com.auth0.jwt.algorithms.Algorithm
-import com.gmtkgamejam.discord.discordHttpClient
 import com.gmtkgamejam.services.AuthService
 import com.gmtkgamejam.services.JamService
+import io.ktor.client.*
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
-import org.koin.ktor.ext.inject
+import io.ktor.server.plugins.di.*
 import java.net.URLEncoder
 
 private const val STATE_JAM_DELIMITER = ".jamId."
@@ -34,9 +34,10 @@ fun extractJamIdFromOAuthState(state: String?): String? {
 
 @Suppress("unused")
 fun Application.authModule() {
-    val config: Config by inject()
-    val authService: AuthService by inject()
-    val jamService: JamService by inject()
+    val config: Config by dependencies
+    val authService: AuthService by dependencies
+    val jamService: JamService by dependencies
+    val httpClient: HttpClient by dependencies
 
     install(Authentication) {
         oauth("auth-oauth-discord") {
@@ -77,7 +78,7 @@ fun Application.authModule() {
                     )
                 }
             }
-            client = discordHttpClient()
+            client = httpClient
         }
         jwt("auth-jwt") {
             verifier(buildJWTVerifier(config))
@@ -97,6 +98,11 @@ fun Application.authModule() {
                 val tokenSet = authService.getTokenSet(id)
 
                 val jamId = it.payload.getClaim("jamId").asString()
+                val pathJamId = parameters["jamId"]
+                if (pathJamId != null && pathJamId != jamId) {
+                    return@validate null
+                }
+
                 val jam = jamService.getJam(jamId)
                 val adminDiscordIds = jam?.adminIds
 

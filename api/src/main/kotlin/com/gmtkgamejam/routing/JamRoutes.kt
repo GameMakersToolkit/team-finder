@@ -14,47 +14,58 @@ import io.ktor.http.*
 import io.ktor.http.content.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
+import io.ktor.server.plugins.di.*
 import io.ktor.server.request.*
 import io.ktor.server.routing.*
 import io.ktor.util.cio.*
 import io.ktor.utils.io.*
-import org.koin.ktor.ext.inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.nio.file.Files
 import java.time.LocalDateTime
 
+private val SAFE_IMAGE_CTX_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
+
 private object UploaderFileCache {
-    @Volatile var files: List<UploadThingFileResponse>? = null
-    private val lock = Any()
+    @Volatile
+    private var files: List<UploadThingFileResponse>? = null
+    private val mutex = Mutex()
 
-    fun getCachedFiles(uploader: UploadThing): List<UploadThingFileResponse> {
-        if (files == null) {
-            synchronized(lock) {
-                val fetched = uploader.listFiles().get().files
-                files = fetched
-            }
-        }
-        return files ?: emptyList()
-    }
-
-    fun refresh(uploader: UploadThing) {
-        synchronized(lock) {
-            val fetched = uploader.listFiles().get().files
+    suspend fun getCachedFiles(uploader: UploadThing?): List<UploadThingFileResponse> {
+        if (uploader == null) return emptyList()
+        files?.let { return it }
+        return mutex.withLock {
+            files?.let { return@withLock it }
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching { uploader.listFiles().get().files }.getOrNull()
+            } ?: return@withLock emptyList()
             files = fetched
+            fetched
         }
     }
 
-    fun findJamFile(uploader: UploadThing, jamId: String, suffix: String): UploadThingFileResponse? =
+    suspend fun refresh(uploader: UploadThing) {
+        mutex.withLock {
+            files = withContext(Dispatchers.IO) { uploader.listFiles().get().files }
+        }
+    }
+
+    suspend fun findJamFile(uploader: UploadThing?, jamId: String, suffix: String): UploadThingFileResponse? =
         getCachedFiles(uploader).firstOrNull { it.name.startsWith("${jamId}:$suffix") }
 }
 
 fun Application.configureJamRouting() {
     val logger = LoggerFactory.getLogger("JamRoutes")
-    val config: Config by inject()
-    val authService: AuthService by inject()
-    val jamService: JamService by inject()
-    val discordBot: DiscordBot by inject()
-    val uploader = UploadThing(config.getString("uploadthingKey"))
+    val config: Config by dependencies
+    val authService: AuthService by dependencies
+    val jamService: JamService by dependencies
+    val discordBot: DiscordBot by dependencies
+    val uploadThingKey = config.getStringOrNull("uploadthingKey")?.takeIf(String::isNotBlank)
+    val uploader = uploadThingKey?.let { UploadThing(it) }
 
     routing {
         route("/jams") {
@@ -62,17 +73,16 @@ fun Application.configureJamRouting() {
                 val tokenSet = authService.getTokenSet(call)
                 val jams = jamService.getJams(tokenSet)
 
-                // TODO: Fix bad use of lateinit
-                jams.map {
-                    it.adminInfo = mapOf()
+                jams.forEach {
+                    it.adminInfo = emptyMap()
                     it.bgImageUrl = UploaderFileCache.findJamFile(uploader, it.jamId, "bg-image")
-                    .getImageUrlOrDefault("background-image.png")
+                        .getImageUrlOrDefault("background-image.png")
                     it.logoLargeUrl = UploaderFileCache.findJamFile(uploader, it.jamId, "logo-large")
-                    .getImageUrlOrDefault("background-image.png")
+                        .getImageUrlOrDefault("background-image.png")
                     it.logoStackedUrl = UploaderFileCache.findJamFile(uploader, it.jamId, "logo-stacked")
-                    .getImageUrlOrDefault("background-image.png")
+                        .getImageUrlOrDefault("background-image.png")
                     it.faviconUrl = UploaderFileCache.findJamFile(uploader, it.jamId, "favicon")
-                    .getImageUrlOrDefault("favicon.webp")
+                        .getImageUrlOrDefault("favicon.webp")
                 }
 
                 return@get call.respondData(jams)
@@ -87,9 +97,7 @@ fun Application.configureJamRouting() {
                 val jam = jamService.getJam(jamId, tokenSet)
                     ?: return@get call.respondJSON("No jam matched ID of $jamId", HttpStatusCode.NotFound)
 
-                val adminInfo = discordBot.getAdminInfo(jam.jamId, jam.adminIds)
-                jam.adminInfo = adminInfo
-
+                jam.adminInfo = discordBot.getAdminInfo(jam.jamId, jam.adminIds)
                 jam.bgImageUrl = UploaderFileCache.findJamFile(uploader, jam.jamId, "bg-image")
                     .getImageUrlOrDefault("background-image.png")
                 jam.logoLargeUrl = UploaderFileCache.findJamFile(uploader, jam.jamId, "logo-large")
@@ -106,9 +114,7 @@ fun Application.configureJamRouting() {
                 put {
                     val jamId = call.parameters["jamId"] ?: return@put call.respondJSON("Missing jamId", HttpStatusCode.BadRequest)
                     val jam = jamService.getJam(jamId)
-                    if (jam == null) {
-                        return@put call.respondJSON("No jam matched ID of $jamId", HttpStatusCode.NotFound)
-                    }
+                        ?: return@put call.respondJSON("No jam matched ID of $jamId", HttpStatusCode.NotFound)
 
                     val update = call.receive<JamUpdateDto>()
 
@@ -120,7 +126,7 @@ fun Application.configureJamRouting() {
                     jam.logoStackedUrl = update.logoStackedUrl ?: jam.logoStackedUrl
                     jam.faviconUrl = update.faviconUrl ?: jam.faviconUrl
                     jam.styles = if (!update.styles.isNullOrEmpty()) update.styles else jam.styles
-                    jam.adminInfo = mapOf() // Deliberately blank, this was the wrong approach
+                    jam.adminInfo = emptyMap()
 
                     jam.discordEnabled = update.discordEnabled ?: jam.discordEnabled
                     jam.guildInviteLink = update.guildInviteLink ?: jam.guildInviteLink
@@ -134,57 +140,74 @@ fun Application.configureJamRouting() {
                 post("/image") {
                     val jamId = call.parameters["jamId"] ?: return@post call.respondJSON("Missing jamId", HttpStatusCode.BadRequest)
                     val jam = jamService.getJam(jamId)
-                    if (jam == null) {
-                        return@post call.respondJSON("No jam matched ID of $jamId", HttpStatusCode.NotFound)
+                        ?: return@post call.respondJSON("No jam matched ID of $jamId", HttpStatusCode.NotFound)
+
+                    if (uploader == null) {
+                        return@post call.respondJSON("Image uploads are not configured", HttpStatusCode.ServiceUnavailable, "uploads_unconfigured")
+                    }
+
+                    val fileCtx = call.queryParameters["ctx"] ?: "unknown"
+                    if (!SAFE_IMAGE_CTX_REGEX.matches(fileCtx)) {
+                        return@post call.respondJSON("Invalid image context parameter", HttpStatusCode.BadRequest, "invalid_ctx")
                     }
 
                     val multipartData = call.receiveMultipart(formFieldLimit = 1024 * 1024 * 3) // 3MB limit
+                    var handledFile = false
 
                     multipartData.forEachPart { part ->
-                        if (part is PartData.FileItem) {
-                            val fileCtx = call.queryParameters["ctx"] ?: "unknown"
-                            val extension = File(part.originalFileName ?: "").extension
+                        if (part is PartData.FileItem && !handledFile) {
+                            handledFile = true
+                            val extension = File(part.originalFileName ?: "").extension.lowercase()
 
-                            // Exit early if extension is not valid image type
-                            if (!validImageExtensions.contains(extension)) {
-                                call.respondJSON("Error uploading file - invalid file type", HttpStatusCode.BadRequest)
+                            if (extension !in validImageExtensions) {
                                 part.dispose()
+                                call.respondJSON("Error uploading file - invalid file type", HttpStatusCode.BadRequest)
                                 return@forEachPart
                             }
 
+                            val tempDir = withContext(Dispatchers.IO) { Files.createTempDirectory("jam-upload-").toFile() }
                             val filename = "${jam.jamId}:$fileCtx.$extension"
-                            val file = File(filename)
+                            val file = File(tempDir, filename)
                             try {
-                                part.provider().copyTo(file.writeChannel())
-                            } finally {
-                                part.dispose()
-                            }
-
-                            try {
-                                // Delete file if present; filenames are not unique
+                                val writeChannel = file.writeChannel()
                                 try {
-                                    uploader.deleteFile(filename).get()
-                                    logger.info("Deleting existing file {} (if present)", filename)
-                                } catch (e: Exception) {
-                                    // Log but ignore, as file may not exist
-                                    logger.warn("Delete file warning: {}", e.message)
+                                    part.provider().copyTo(writeChannel)
+                                } finally {
+                                    writeChannel.flushAndClose()
+                                    part.dispose()
                                 }
 
-                                // Upload the new file
-                                val uploadedFile = uploader.uploadFile(file).get()
-                                logger.info("File uploaded: {}", uploadedFile)
+                                val existingFileKey = UploaderFileCache.findJamFile(uploader, jam.jamId, fileCtx)?.key
+                                withContext(Dispatchers.IO) {
+                                    if (existingFileKey != null) {
+                                        try {
+                                            uploader.deleteFile(existingFileKey).get()
+                                            logger.info("Deleted existing file {} (key={})", filename, existingFileKey)
+                                        } catch (e: Exception) {
+                                            logger.warn("Delete file warning: {}", e.message)
+                                        }
+                                    }
 
-                                // Clean up file reference on disk
-                                file.delete()
+                                    val uploadedFile = uploader.uploadFile(file).get()
+                                    logger.info("File uploaded: {}", uploadedFile)
+                                }
 
                                 UploaderFileCache.refresh(uploader)
                                 call.respondData(mapOf("message" to "File uploaded at ${LocalDateTime.now()}"), HttpStatusCode.OK)
                             } catch (e: Exception) {
                                 logger.error("Error uploading file: {}", e.message)
-                                file.delete()
                                 call.respondJSON("Error uploading file: ${e.message}", HttpStatusCode.InternalServerError)
+                            } finally {
+                                file.delete()
+                                tempDir.delete()
                             }
+                        } else {
+                            part.dispose()
                         }
+                    }
+
+                    if (!handledFile) {
+                        call.respondJSON("No file uploaded", HttpStatusCode.BadRequest, "missing_file")
                     }
                 }
             }
@@ -192,128 +215,16 @@ fun Application.configureJamRouting() {
     }
 }
 
-val validImageExtensions = listOf(
-    "ase",
-    "art",
-    "bmp",
-    "blp",
-    "cd5",
-    "cit",
-    "cpt",
-    "cr2",
-    "cut",
-    "dds",
-    "dib",
-    "djvu",
-    "egt",
-    "exif",
-    "gif",
-    "gpl",
-    "grf",
-    "icns",
-    "ico",
-    "iff",
-    "jng",
-    "jpeg",
-    "jpg",
-    "jfif",
-    "jp2",
-    "jps",
-    "lbm",
-    "max",
-    "miff",
-    "mng",
-    "msp",
-    "nef",
-    "nitf",
-    "ota",
-    "pbm",
-    "pc1",
-    "pc2",
-    "pc3",
-    "pcf",
-    "pcx",
-    "pdn",
-    "pgm",
-    "PI1",
-    "PI2",
-    "PI3",
-    "pict",
-    "pct",
-    "pnm",
-    "pns",
-    "ppm",
-    "psb",
-    "psd",
-    "pdd",
-    "psp",
-    "px",
-    "pxm",
-    "pxr",
-    "qfx",
-    "raw",
-    "rle",
-    "sct",
-    "sgi",
-    "rgb",
-    "int",
-    "bw",
-    "tga",
-    "tiff",
-    "tif",
-    "vtf",
-    "xbm",
-    "xcf",
-    "xpm",
-    "3dv",
-    "amf",
-    "ai",
-    "awg",
-    "cgm",
-    "cdr",
-    "cmx",
-    "dxf",
-    "e2d",
-    "egt",
-    "eps",
-    "fs",
-    "gbr",
-    "odg",
-    "svg",
-    "stl",
-    "vrml",
-    "x3d",
-    "sxd",
-    "v2d",
-    "vnd",
-    "wmf",
-    "emf",
-    "art",
-    "xar",
+val validImageExtensions = setOf(
     "png",
+    "jpg",
+    "jpeg",
     "webp",
-    "jxr",
-    "hdp",
-    "wdp",
-    "cur",
-    "ecw",
-    "iff",
-    "lbm",
-    "liff",
-    "nrrd",
-    "pam",
-    "pcx",
-    "pgf",
-    "sgi",
-    "rgb",
-    "rgba",
-    "bw",
-    "int",
-    "inta",
-    "sid",
-    "ras",
-    "sun",
-    "tga",
+    "gif",
+    "ico",
+    "bmp",
+    "avif",
+    "jfif",
     "heic",
-    "heif"
+    "heif",
 )

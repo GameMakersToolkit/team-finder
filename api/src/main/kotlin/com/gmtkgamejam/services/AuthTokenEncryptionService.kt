@@ -5,7 +5,6 @@ import com.gmtkgamejam.models.auth.AuthTokenSet
 import com.gmtkgamejam.models.auth.StoredAuthTokenSet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.koin.core.annotation.Single
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.*
@@ -13,7 +12,6 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-@Single(createdAtStart = true)
 class AuthTokenEncryptionService(config: Config) {
     private val keyBytes: ByteArray
     private val secureRandom = SecureRandom()

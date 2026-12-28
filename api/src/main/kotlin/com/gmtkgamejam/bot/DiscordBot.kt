@@ -4,9 +4,8 @@ import com.gmtkgamejam.Config
 import com.gmtkgamejam.models.jams.AdminInfo
 import com.gmtkgamejam.services.JamService
 import com.gmtkgamejam.services.PostService
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.future.await
-import kotlinx.coroutines.withContext
 import org.javacord.api.DiscordApi
 import org.javacord.api.DiscordApiBuilder
 import org.javacord.api.entity.channel.ServerTextChannel
@@ -16,32 +15,30 @@ import org.javacord.api.entity.server.Server
 import org.javacord.api.entity.user.User
 import org.javacord.api.exception.DiscordException
 import org.javacord.api.exception.MissingPermissionsException
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.koin.core.component.inject
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.jvm.optionals.getOrElse
 
 typealias JamId = String
 
-@Single(createdAtStart = true)
-class DiscordBot(postService: PostService): KoinComponent {
-
-    private val config: Config by inject()
-    private val jamService: JamService by inject()
+class DiscordBot(
+    private val config: Config,
+    postService: PostService,
+    private val jamService: JamService,
+) : AutoCloseable {
 
     private val logger: Logger = LoggerFactory.getLogger(javaClass)
 
     private lateinit var api: DiscordApi
 
-    private var servers: MutableMap<JamId, Server> = mutableMapOf()
+    private val servers = ConcurrentHashMap<JamId, Server>()
 
-    private var channels: MutableMap<JamId, ServerTextChannel> = mutableMapOf()
+    private val channels = ConcurrentHashMap<JamId, ServerTextChannel>()
 
     private val messageBuilder = BotMessageBuilder(postService, jamService)
 
-    private val approvedUsers: MutableList<String> = mutableListOf()
+    private val approvedUsers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         val token = config.getString("bot.token")
@@ -56,7 +53,7 @@ class DiscordBot(postService: PostService): KoinComponent {
         }
     }
 
-    fun getOrFindServer(jamId: JamId): Server {
+    suspend fun getOrFindServer(jamId: JamId): Server {
         if (!servers.containsKey(jamId)) {
             val jam = jamService.getJam(jamId)
                 ?: throw IllegalArgumentException("Jam '$jamId' does not exist")
@@ -69,7 +66,7 @@ class DiscordBot(postService: PostService): KoinComponent {
             ?: throw IllegalStateException("Server cache failed for jam '$jamId'")
     }
 
-    fun getOrFindChannel(jamId: JamId): ServerTextChannel {
+    suspend fun getOrFindChannel(jamId: JamId): ServerTextChannel {
         if (!channels.containsKey(jamId)) {
             val jam = jamService.getJam(jamId)
                 ?: throw IllegalArgumentException("Jam '$jamId' does not exist")
@@ -85,7 +82,7 @@ class DiscordBot(postService: PostService): KoinComponent {
     suspend fun createContactUserPingMessage(jamId: JamId, recipientUserId: String, senderUserId: String) {
         val recipient: User = api.getUserById(recipientUserId).await()
         val sender: User = api.getUserById(senderUserId).await()
-        val dmChannel = recipient.privateChannel.getOrElse { recipient.openPrivateChannel().get() }
+        val dmChannel = recipient.privateChannel.getOrElse { recipient.openPrivateChannel().await() }
 
         val messageSendAttempt = if (messageBuilder.canBuildEmbedFromUser(sender, jamId)) {
             logger.info("[CONTACT] [EMBED] ${sender.name} ($senderUserId) contacted ${recipient.name} ($recipientUserId)")
@@ -95,15 +92,17 @@ class DiscordBot(postService: PostService): KoinComponent {
             dmChannel.sendMessage(messageBuilder.basicMessage(recipient, sender, jamId))
         }
 
-        try {
-            withContext(Dispatchers.IO) {
-                messageSendAttempt.get()
-            }
+        val dmSucceeded = try {
+            messageSendAttempt.await()
+            true
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            logger.warn("DM send failed for recipient {}, falling back to channel ping: {}", recipientUserId, ex.message)
+            false
+        }
 
-            createFallbackChannelPingMessage(jamId, recipient, sender)
-        } catch (ex: InterruptedException) {
-            createFallbackChannelPingMessage(jamId, recipient, sender)
-        } catch (ex: java.util.concurrent.ExecutionException) {
+        if (!dmSucceeded) {
             createFallbackChannelPingMessage(jamId, recipient, sender)
         }
     }
@@ -158,14 +157,14 @@ class DiscordBot(postService: PostService): KoinComponent {
         return !didMessageFailBecausePerms
     }
 
-    fun isUserInGuild(jamId: JamId, userId: String): Boolean {
+    suspend fun isUserInGuild(jamId: JamId, userId: String): Boolean {
         val server = getOrFindServer(jamId)
         return server.getMemberById(userId).isPresent
     }
 
-    fun getDisplayNameForUser(jamId: JamId, userId: String): String {
+    suspend fun getDisplayNameForUser(jamId: JamId, userId: String): String {
         val baseUserName = try {
-            api.getUserById(userId).get().name
+            api.getUserById(userId).await().name
         } catch (ex: Exception) {
             userId
         }
@@ -187,12 +186,18 @@ class DiscordBot(postService: PostService): KoinComponent {
         getOrFindChannel(jamId).sendMessage(messageContents).await()
     }
 
-    fun getAdminInfo(jamId: JamId, ids: List<String>): Map<String, AdminInfo> {
+    suspend fun getAdminInfo(jamId: JamId, ids: List<String>): Map<String, AdminInfo> {
         val info = ids.associateBy(
             {it},
             {AdminInfo(it, getDisplayNameForUser(jamId, it))}
         )
         return info
+    }
+
+    override fun close() {
+        if (this::api.isInitialized) {
+            api.disconnect()
+        }
     }
 
 }

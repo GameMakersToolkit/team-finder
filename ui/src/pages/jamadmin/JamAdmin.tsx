@@ -10,6 +10,7 @@ import {Footer} from './components/Footer.tsx';
 import {useAuth} from '../../api/AuthContext.tsx';
 import {useUserInfo} from '../../api/userInfo.ts';
 import { getJamId } from "../../common/utils/getJamId.ts";
+import { ErrorDisplay } from "../../common/components/ErrorDisplay.tsx";
 
 export const JamAdmin = () => {
     const currentAdminPage = useMatch("/:jamId/admin/:page")?.params.page || "overview";
@@ -22,6 +23,17 @@ export const JamAdmin = () => {
 
     if (!auth || userInfo?.data?.isAdmin == false) {
         return <UnauthorisedView />
+    }
+
+    if (auth && userInfo?.isError) {
+        return (
+            <ErrorDisplay
+                title="Unable to load admin session"
+                message={userInfo.error?.message || "Failed to load user info."}
+                actionLabel="Retry"
+                onAction={() => void userInfo.refetch()}
+            />
+        );
     }
 
     if (auth && userInfo?.isLoading) {

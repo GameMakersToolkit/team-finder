@@ -5,63 +5,76 @@ import com.gmtkgamejam.models.posts.dtos.PostItemCreateDto
 import com.gmtkgamejam.models.posts.dtos.PostItemUpdateDto
 import com.gmtkgamejam.repositories.PostRepository
 import org.bson.conversions.Bson
-import org.koin.core.annotation.Single
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.min
 
 interface PostService {
-    fun createPost(postItem: PostItem)
-    fun getPosts(filter: Bson, sort: Bson, page: Int): List<PostItem>
-    fun getPost(id: String) : PostItem?
-    fun getPostByAuthorId(authorId: String, jamId: String, ignoreDeletion: Boolean = false) : PostItem?
-    fun getPostCount(filter: Bson): Int
-    fun updatePost(postItem: PostItem)
-    fun deletePost(postItem: PostItem)
-    fun addQueryView(postItem: PostItem)
-    fun addFullPageView(postItem: PostItem)
+    suspend fun createPost(postItem: PostItem)
+    suspend fun getPosts(filter: Bson, sort: Bson, page: Int): List<PostItem>
+    suspend fun getPost(id: String, jamId: String? = null): PostItem?
+    suspend fun getPostByAuthorId(authorId: String, jamId: String, ignoreDeletion: Boolean = false): PostItem?
+    suspend fun getPostCount(filter: Bson): Int
+    suspend fun updatePost(postItem: PostItem)
+    suspend fun deletePost(postItem: PostItem)
+    suspend fun addQueryView(postItem: PostItem)
+    suspend fun addFullPageView(postItem: PostItem)
+    suspend fun incrementReportCount(id: String): PostItem?
+    suspend fun incrementUnableToContactCount(id: String): PostItem?
+    suspend fun clearReportCount(id: String, jamId: String): PostItem?
     fun createPostFromDto(dto: PostItemCreateDto, authorId: String): PostItem
     fun applyUpdate(post: PostItem, dto: PostItemUpdateDto): PostItem
 }
 
-@Single(createdAtStart = true)
 class PostServiceImpl(private val repository: PostRepository) : PostService {
 
-    override fun createPost(postItem: PostItem) {
+    override suspend fun createPost(postItem: PostItem) {
         repository.createPost(postItem)
     }
 
     // Un-paginated version should be used for Admin endpoints
-    override fun getPosts(filter: Bson, sort: Bson, page: Int): List<PostItem> {
+    override suspend fun getPosts(filter: Bson, sort: Bson, page: Int): List<PostItem> {
         return repository.getPosts(filter, sort, page)
     }
 
-    override fun getPost(id: String) : PostItem? {
-        return repository.getPost(id)
+    override suspend fun getPost(id: String, jamId: String?): PostItem? {
+        return repository.getPost(id, jamId)
     }
 
-    override fun getPostByAuthorId(authorId: String, jamId: String, ignoreDeletion: Boolean) : PostItem? {
+    override suspend fun getPostByAuthorId(authorId: String, jamId: String, ignoreDeletion: Boolean): PostItem? {
         return repository.getPostByAuthorId(authorId, jamId, ignoreDeletion)
     }
 
-    override fun getPostCount(filter: Bson): Int {
+    override suspend fun getPostCount(filter: Bson): Int {
         return repository.getPostCount(filter)
     }
 
-    override fun updatePost(postItem: PostItem) {
+    override suspend fun updatePost(postItem: PostItem) {
         repository.updatePost(postItem)
     }
 
-    override fun deletePost(postItem: PostItem) {
+    override suspend fun deletePost(postItem: PostItem) {
         repository.deletePost(postItem)
     }
 
-    override fun addQueryView(postItem: PostItem) {
+    override suspend fun addQueryView(postItem: PostItem) {
         repository.addQueryView(postItem)
     }
 
-    override fun addFullPageView(postItem: PostItem) {
+    override suspend fun addFullPageView(postItem: PostItem) {
         repository.addFullPageView(postItem)
+    }
+
+    override suspend fun incrementReportCount(id: String): PostItem? {
+        return repository.incrementReportCount(id)
+    }
+
+    override suspend fun incrementUnableToContactCount(id: String): PostItem? {
+        return repository.incrementUnableToContactCount(id)
+    }
+
+    override suspend fun clearReportCount(id: String, jamId: String): PostItem? {
+        return repository.clearReportCount(id, jamId)
     }
 
     override fun createPostFromDto(dto: PostItemCreateDto, authorId: String): PostItem {

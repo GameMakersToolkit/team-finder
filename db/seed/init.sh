@@ -1,9 +1,10 @@
 #!/bin/bash
+set -euo pipefail
 
 ### Each top-level command should be triggered from here
 ### This is because Docker only lets us do one CMD, but we want multiple commands to be able to reference 'db'
 
-# Import data.json to seed posts
+# Import data.json to seed posts (drop collection once before appending per-jam seed files)
 echo "Seeding posts"
 mongoimport --host db --port 27017 \
   --db team-finder --collection posts \
@@ -14,7 +15,7 @@ for filename in /posts/*.json; \
 do echo "Importing $filename"; mongoimport --host db --port 27017 \
   --db team-finder --collection posts \
   --authenticationDatabase admin --username root --password example \
-  --drop --file $filename --jsonArray; \
+  --file "$filename" --jsonArray; \
 done
 
 

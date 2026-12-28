@@ -10,31 +10,39 @@ import com.gmtkgamejam.respondJSON
 import com.gmtkgamejam.services.AnalyticsService
 import com.gmtkgamejam.services.AuthService
 import com.gmtkgamejam.services.JamService
+import io.ktor.client.*
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
-import io.ktor.server.response.*
+import io.ktor.server.plugins.di.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.launch
-import org.koin.ktor.ext.inject
-import java.time.LocalDateTime
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Instant
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
-typealias UserId = String
+private const val USER_INFO_CACHE_TTL_SECONDS = 300L
 
 fun Application.configureUserInfoRouting() {
 
-    val config: Config by inject()
-    val analyticsService: AnalyticsService by inject()
-    val jamService: JamService by inject()
-    val service: AuthService by inject()
-    val bot: DiscordBot by inject()
+    val config: Config by dependencies
+    val analyticsService: AnalyticsService by dependencies
+    val jamService: JamService by dependencies
+    val service: AuthService by dependencies
+    val bot: DiscordBot by dependencies
+    val httpClient: HttpClient by dependencies
 
-    val shortLiveCache: MutableMap<UserId, Pair<LocalDateTime, UserInfo>> = mutableMapOf()
+    // Keyed by (jamId, discordId) with fixed expiry so per-jam permissions never bleed across jams or live forever
+    val shortLiveCache = ConcurrentHashMap<Pair<String, String>, Pair<Instant, UserInfo>>()
+    val refreshLocks = ConcurrentHashMap<String, Mutex>()
+    val lastPruneEpochSecond = AtomicLong(0L)
 
     routing {
-        authenticate("auth-jwt") { // These routes go through the authentication middleware defined in Auth.kt
+        authenticate("auth-jwt") { // These routes go through the authentication middleware defined in AuthModule.kt
             get("/hello") {
                 val principal = call.principal<JWTPrincipal>()
                 val id = principal?.payload?.getClaim("id")?.asString()
@@ -49,52 +57,53 @@ fun Application.configureUserInfoRouting() {
                 val jam = jamService.getJam(jamId)
                     ?: return@get call.respondJSON("Jam not found", HttpStatusCode.NotFound, "jam_not_found")
 
-                val currentTime = LocalDateTime.now()
+                val now = Instant.now()
                 val principal = call.principal<JWTPrincipal>()
                 val id = principal?.payload?.getClaim("id")?.asString()
+                    ?: return@get call.respondJSON("Invalid token", HttpStatusCode.Unauthorized, "invalid_token")
 
-                if (id == null) {
-                    return@get call.respondJSON("Invalid token", HttpStatusCode.Unauthorized, "invalid_token")
-                }
-
-                service.getTokenSet(id)?.let {
-                    val tokenSet = it
-
-                    // Very short TTL cache to avoid unnecessary traffic for quick turnaround behaviour
-                    // We don't expect the cache to expire during regular traffic
-                    if (shortLiveCache.containsKey(tokenSet.discordId)) {
-                        val cachedEntry = shortLiveCache[tokenSet.discordId]
-                        if (cachedEntry != null) {
-                            val (cacheSetTime, userInfo) = cachedEntry
-                        shortLiveCache.remove(tokenSet.discordId)
-
-                        // If the cache set was less than 5 minutes ago, don't hit discord again
-                        if (currentTime < cacheSetTime.plusMinutes(5L)) {
-                            // Refresh cache entry
-                            shortLiveCache[userInfo.id] = Pair(LocalDateTime.now(), userInfo)
-                            return@get call.respondData(userInfo)
-                        }
+                service.getTokenSet(id)?.let { initialTokenSet ->
+                    val cacheKey = jam.jamId to initialTokenSet.discordId
+                    val cachedEntry = shortLiveCache[cacheKey]
+                    if (cachedEntry != null) {
+                        val (cacheSetTime, cachedUserInfo) = cachedEntry
+                        if (now.isBefore(cacheSetTime.plusSeconds(USER_INFO_CACHE_TTL_SECONDS))) {
+                            return@get call.respondData(cachedUserInfo)
+                        } else {
+                            shortLiveCache.remove(cacheKey, cachedEntry)
                         }
                     }
 
-                    var accessToken = tokenSet.accessToken
-
-                    // If access token has expired, try a dirty inline refresh
-                    val tokenHasExpired = tokenSet.expiry <= Date(System.currentTimeMillis())
-                    if (tokenHasExpired) {
-                        val refreshedTokenSet = refreshTokenAsync(
-                            config.getString("secrets.discord.client.id"),
-                            config.getString("secrets.discord.client.secret"),
-                            it.refreshToken.toString()
-                        )
-
-                        tokenSet.refresh(refreshedTokenSet)
-                        service.updateTokenSet(tokenSet)
-
-                        accessToken = refreshedTokenSet.access_token
+                    val lastPrune = lastPruneEpochSecond.get()
+                    if (shortLiveCache.size > 500 && now.epochSecond - lastPrune >= USER_INFO_CACHE_TTL_SECONDS && lastPruneEpochSecond.compareAndSet(lastPrune, now.epochSecond)) {
+                        val cutoff = now.minusSeconds(USER_INFO_CACHE_TTL_SECONDS)
+                        shortLiveCache.entries.removeIf { it.value.first.isBefore(cutoff) }
                     }
 
-                    val user = getUserInfoAsync(accessToken)
+                    // Serialize Discord token refresh per session so concurrent requests don't consume the same refresh token twice
+                    val accessToken = if (initialTokenSet.expiry <= Date(System.currentTimeMillis())) {
+                        val lock = refreshLocks.computeIfAbsent(initialTokenSet.id) { Mutex() }
+                        lock.withLock {
+                            val latest = service.getTokenSet(initialTokenSet.id) ?: initialTokenSet
+                            if (latest.expiry <= Date(System.currentTimeMillis())) {
+                                val refreshedTokenSet = refreshTokenAsync(
+                                    httpClient,
+                                    config.getString("secrets.discord.client.id"),
+                                    config.getString("secrets.discord.client.secret"),
+                                    latest.refreshToken.toString()
+                                )
+                                latest.refresh(refreshedTokenSet)
+                                service.updateTokenSet(latest)
+                                refreshedTokenSet.access_token
+                            } else {
+                                latest.accessToken
+                            }
+                        }
+                    } else {
+                        initialTokenSet.accessToken
+                    }
+
+                    val user = getUserInfoAsync(httpClient, accessToken)
 
                     launch {
                         analyticsService.trackLogin(jamId)
@@ -106,7 +115,7 @@ fun Application.configureUserInfoRouting() {
                     val isAdmin = jam.adminIds.contains(user.id)
 
                     val userInfo = UserInfo(user, displayName, isUserInGuild, hasPermissions, isAdmin)
-                    shortLiveCache[user.id] = Pair(LocalDateTime.now(), userInfo)
+                    shortLiveCache[cacheKey] = Instant.now() to userInfo
                     return@get call.respondData(userInfo)
                 }
 

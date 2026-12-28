@@ -14,7 +14,7 @@ data class AuthTokenSet(
 ) {
     fun refresh(refreshedTokenSet: DiscordRefreshTokenResponse) {
         this.accessToken = refreshedTokenSet.access_token
-        this.expiry = Date(System.currentTimeMillis() + refreshedTokenSet.expires_in)
+        this.expiry = Date(System.currentTimeMillis() + refreshedTokenSet.expires_in * 1000L)
         this.refreshToken = refreshedTokenSet.refresh_token
     }
 }

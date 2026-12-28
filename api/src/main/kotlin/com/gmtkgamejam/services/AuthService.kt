@@ -1,47 +1,50 @@
 package com.gmtkgamejam.services
 
-import com.auth0.jwt.JWT
+import com.gmtkgamejam.Config
+import com.gmtkgamejam.buildJWTVerifier
 import com.gmtkgamejam.models.auth.AuthTokenSet
 import com.gmtkgamejam.models.auth.StoredAuthTokenSet
-import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoCollection
+import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.UpdateOptions
+import com.mongodb.client.model.ReplaceOptions
+import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoCollection
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
 import io.ktor.server.request.*
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.litote.kmongo.eq
-import org.litote.kmongo.findOne
-import org.litote.kmongo.getCollectionOfName
-import org.litote.kmongo.updateOne
+import kotlinx.coroutines.flow.firstOrNull
 import org.bson.Document
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
 interface AuthService {
-    fun storeTokenSet(tokenSet: AuthTokenSet)
-    fun getTokenSet(id: String): AuthTokenSet?
-    fun getTokenSet(call: ApplicationCall): AuthTokenSet?
-    fun updateTokenSet(tokenSet: AuthTokenSet)
-    fun deleteTokenSet(id: String)
+    suspend fun initialize() {}
+    suspend fun storeTokenSet(tokenSet: AuthTokenSet)
+    suspend fun getTokenSet(id: String): AuthTokenSet?
+    suspend fun getTokenSet(call: ApplicationCall): AuthTokenSet?
+    suspend fun updateTokenSet(tokenSet: AuthTokenSet)
+    suspend fun deleteTokenSet(id: String)
 }
 
-@Single(createdAtStart = true)
 class AuthServiceImpl(
     client: MongoClient,
     private val authTokenEncryptionService: AuthTokenEncryptionService,
-) : AuthService, KoinComponent {
-    private val col: MongoCollection<StoredAuthTokenSet>
-    private val rawCollection: MongoCollection<Document>
+    config: Config,
+) : AuthService {
+    private val jwtVerifier = buildJWTVerifier(config)
+    private val col: MongoCollection<StoredAuthTokenSet> = client
+        .getDatabase("team-finder")
+        .getCollection("auth")
+    private val rawCollection: MongoCollection<Document> = client
+        .getDatabase("team-finder")
+        .getCollection("auth")
 
-    init {
-        val database = client.getDatabase("team-finder")
-        col = database.getCollectionOfName("auth")
-        rawCollection = database.getCollection("auth")
+    override suspend fun initialize() {
+        // Migrate legacy plaintext documents first so multiple legacy docs without idHash/discordIdHash
+        // do not violate the unique indexes created below.
+        migrateLegacyAuthDocuments()
 
         // Ensure lookups and expiry are consistent even if seed scripts were skipped.
         runCatching { col.dropIndex("expiry_1") }
@@ -51,26 +54,24 @@ class AuthServiceImpl(
             Indexes.ascending(StoredAuthTokenSet::createdAt.name),
             IndexOptions().expireAfter(7L, TimeUnit.DAYS)
         )
-
-        migrateLegacyAuthDocuments()
     }
 
-    override fun storeTokenSet(tokenSet: AuthTokenSet) {
+    override suspend fun storeTokenSet(tokenSet: AuthTokenSet) {
         val encrypted = authTokenEncryptionService.encrypt(tokenSet)
-        col.updateOne(
-            StoredAuthTokenSet::discordIdHash eq encrypted.discordIdHash,
+        col.replaceOne(
+            Filters.eq(StoredAuthTokenSet::discordIdHash.name, encrypted.discordIdHash),
             encrypted,
-            UpdateOptions().upsert(true)
+            ReplaceOptions().upsert(true)
         )
     }
 
-    override fun getTokenSet(id: String): AuthTokenSet? {
+    override suspend fun getTokenSet(id: String): AuthTokenSet? {
         val idHash = authTokenEncryptionService.hashIdentifier(id)
-        return col.findOne(StoredAuthTokenSet::idHash eq idHash)
+        return col.find(Filters.eq(StoredAuthTokenSet::idHash.name, idHash)).firstOrNull()
             ?.let { runCatching { authTokenEncryptionService.decrypt(it) }.getOrNull() }
     }
 
-    override fun getTokenSet(call: ApplicationCall): AuthTokenSet? {
+    override suspend fun getTokenSet(call: ApplicationCall): AuthTokenSet? {
         val principal: JWTPrincipal? = call.principal<JWTPrincipal>()
 
         if (principal != null) {
@@ -78,29 +79,33 @@ class AuthServiceImpl(
             return getTokenSet(id)
         }
 
-        // Fallback attempt if the current request isn't in an `authenticate("auth-jwt")` route
-        val id = call.request.header("Authorization")?.substring(7)
-                ?.let { JWT.decode(it) }
-                ?.getClaim("id")
-                ?.asString()
+        // Fallback attempt if the current request isn't in an `authenticate("auth-jwt")` route.
+        // Always verify signature, issuer, audience, and expiry before trusting claims.
+        val authHeader = call.request.header("Authorization") ?: return null
+        if (!authHeader.startsWith("Bearer ", ignoreCase = true)) return null
+        val rawToken = authHeader.substring(7).trim()
+        if (rawToken.isEmpty()) return null
+
+        val id = runCatching { jwtVerifier.verify(rawToken).getClaim("id").asString() }
+            .getOrNull()
 
         return id?.let { getTokenSet(it) }
     }
 
-    override fun updateTokenSet(tokenSet: AuthTokenSet) {
+    override suspend fun updateTokenSet(tokenSet: AuthTokenSet) {
         val encrypted = authTokenEncryptionService.encrypt(tokenSet)
-        col.updateOne(StoredAuthTokenSet::idHash eq encrypted.idHash, encrypted)
+        col.replaceOne(Filters.eq(StoredAuthTokenSet::idHash.name, encrypted.idHash), encrypted)
     }
 
-    override fun deleteTokenSet(id: String) {
+    override suspend fun deleteTokenSet(id: String) {
         val idHash = authTokenEncryptionService.hashIdentifier(id)
-        col.deleteOne(StoredAuthTokenSet::idHash eq idHash)
+        col.deleteOne(Filters.eq(StoredAuthTokenSet::idHash.name, idHash))
     }
 
-    private fun migrateLegacyAuthDocuments() {
+    private suspend fun migrateLegacyAuthDocuments() {
         val legacyFilter = Document("accessToken", Document("\$exists", true))
-        rawCollection.find(legacyFilter).forEach { doc ->
-            val legacyTokenSet = legacyDocumentToTokenSet(doc) ?: return@forEach
+        rawCollection.find(legacyFilter).collect { doc ->
+            val legacyTokenSet = legacyDocumentToTokenSet(doc) ?: return@collect
             storeTokenSet(legacyTokenSet)
             doc["_id"]?.let { rawCollection.deleteOne(Document("_id", it)) }
         }
@@ -126,5 +131,4 @@ class AuthServiceImpl(
             createdAt = doc.getDate("createdAt") ?: Date(),
         )
     }
-
 }

@@ -9,7 +9,7 @@ export function usePagination(pagination: PaginationState) {
   const [, setSearchParams] = useSearchParams();
 
   const currentPage = pagination.current;
-  const maxPage = pagination.total;
+  const maxPage = Math.max(1, pagination.total);
 
   const movePage = (diff: number) => {
     const nextPage = currentPage <= maxPage ? Math.max(1, Math.min(maxPage, currentPage + diff)) : maxPage;

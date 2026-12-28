@@ -10,14 +10,19 @@ export const Button: React.FC<Props> = ({
     variant = "default",
     ...props
 }) => {
-    let classes = "py-2 px-8 shadow-md text-lg"
-    if (variant === "default") classes += "bg-lightbg-highlight hover:bg-lightbg"
-    if (variant === "primary") classes += "bg-primary-highlight hover:bg-primary text-darkbg"
-    if (props.disabled) classes += "opacity-50"
+    const classes = [
+        "py-2 px-8 shadow-md text-lg",
+        variant === "default" ? "bg-lightbg-highlight hover:bg-lightbg" : "",
+        variant === "primary" ? "bg-primary-highlight hover:bg-primary text-darkbg" : "",
+        props.disabled ? "opacity-50" : "",
+        className ?? "",
+    ]
+        .filter(Boolean)
+        .join(" ");
 
     return (
         <button
-            className={classes + " " + className}
+            className={classes}
             {...props}
         >
             {children}

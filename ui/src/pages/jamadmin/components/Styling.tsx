@@ -28,17 +28,20 @@ export const Styling: React.FC<{ forceStylingRedraw: () => void }> = ({ forceSty
         const formData = new FormData();
         formData.append("file", file);
 
-        const response = await apiRequest(`/jams/${theme.jamId}/image?ctx=${ctx}`, {
-            isFileUpload: true,
-            method: "POST",
-            body: formData,
-        });
+        try {
+            const response = await apiRequest(`/jams/${theme.jamId}/image?ctx=${ctx}`, {
+                isFileUpload: true,
+                method: "POST",
+                body: formData,
+            });
 
-        setUploading(false);
-        setUploadingStates(prev => ({ ...prev, [ctx]: false }));
-        if (response && typeof response === 'object' && 'message' in response) {
-            setTimeout(() => forceStylingRedraw(), 500);
-            toast.success(`Image upload complete!`);
+            if (response && typeof response === 'object' && 'message' in response) {
+                setTimeout(() => forceStylingRedraw(), 500);
+                toast.success(`Image upload complete!`);
+            }
+        } finally {
+            setUploading(false);
+            setUploadingStates(prev => ({ ...prev, [ctx]: false }));
         }
     }
 
@@ -49,16 +52,18 @@ export const Styling: React.FC<{ forceStylingRedraw: () => void }> = ({ forceSty
           .map(f => {return {[f.name]: f.currentValue}})
           .reduce((a, b) => {return {...a, ...b}}, {})
         const nonCssStyles = Object.fromEntries(
-          Object.entries(previewTheme.styles ?? {}).filter(([styleName]) => !styleName.startsWith("--"))
+          Object.entries(theme.styles ?? {}).filter(([styleName]) => !styleName.startsWith("--"))
         )
-        previewTheme.styles = {
-          ...nonCssStyles,
-          ...cssStyles,
+        const updatedTheme = {
+          ...theme,
+          styles: {
+            ...nonCssStyles,
+            ...cssStyles,
+          },
         }
-        mutation.mutate(previewTheme)
-        setTimeout(() => {
-            setSubmitting(false)
-        }, 800)
+        mutation.mutate(updatedTheme, {
+            onSettled: () => setSubmitting(false),
+        })
         localStorage.removeItem(getPreviewCacheKey(theme.jamId))
     }
 

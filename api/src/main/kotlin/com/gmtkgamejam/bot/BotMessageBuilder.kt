@@ -9,9 +9,9 @@ class BotMessageBuilder(
     private val postService: PostService,
     private val jamService: JamService
 ) {
-    fun canBuildEmbedFromUser(sender: User, jamId: String): Boolean = postService.getPostByAuthorId(sender.id.toString(), jamId) != null
+    suspend fun canBuildEmbedFromUser(sender: User, jamId: String): Boolean = postService.getPostByAuthorId(sender.id.toString(), jamId) != null
 
-    fun embedMessage(recipient: User, sender: User, jamId: String): EmbedBuilder {
+    suspend fun embedMessage(recipient: User, sender: User, jamId: String): EmbedBuilder {
         val post = postService.getPostByAuthorId(sender.id.toString(), jamId)
             ?: throw IllegalArgumentException("No post found for sender ${sender.id} in jam '$jamId'")
         val jam = jamService.getJam(jamId)
@@ -36,7 +36,7 @@ class BotMessageBuilder(
             embed.addField("Engine(s)", post.preferredTools.toString())
         }
         if (post.timezoneOffsets.isNotEmpty()) {
-            embed.addField("Timezone(s)", post.timezoneOffsets.map { if (it < 0) "UTC-$it" else "UTC+$it" }.toString())
+            embed.addField("Timezone(s)", post.timezoneOffsets.map { if (it < 0) "UTC$it" else "UTC+$it" }.toString())
         }
 
         embed
@@ -47,7 +47,7 @@ class BotMessageBuilder(
     }
 
     // TODO: Add a variety of messages to mix things up a bit?
-    fun basicMessage(recipient: User, sender: User, jamId: JamId): String {
+    suspend fun basicMessage(recipient: User, sender: User, jamId: JamId): String {
         val jam = jamService.getJam(jamId)
             ?: throw IllegalArgumentException("Jam '$jamId' not found")
         return """

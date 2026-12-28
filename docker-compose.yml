@@ -1,12 +1,11 @@
-version: '3.6'
-
 services:
   api:
     container_name: team-finder-api
     build: ./api
     restart: on-failure
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     ports:
       - "8080:8080"
     env_file:
@@ -29,18 +28,24 @@ services:
       - ./ui:/app
 
   db:
-    image: mongo
+    image: mongo:7
     restart: always
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
       MONGO_INITDB_ROOT_PASSWORD: example
     ports:
       - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--host", "db", "--quiet", "-u", "root", "-p", "example", "--authenticationDatabase", "admin", "--eval", "db.adminCommand({ ping: 1 }).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   db-seed:
     build: ./db/seed
-    links:
-      - db
+    depends_on:
+      db:
+        condition: service_healthy
 
   db-viewer:
     image: mongo-express

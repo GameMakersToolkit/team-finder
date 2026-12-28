@@ -13,33 +13,33 @@ data class PostItem (
 
     var author: String,
     var authorId: String,
-    var portfolioLinks: Set<String>,
+    var portfolioLinks: Set<String> = emptySet(),
 
     var description: String,
     var size: Int,
 
-    var skillsPossessed: Set<Skills>?,
-    var skillsSought: Set<Skills>?,
+    var skillsPossessed: Set<Skills>? = null,
+    var skillsSought: Set<Skills>? = null,
 
-    var preferredTools: Set<Tools>?,
+    var preferredTools: Set<Tools>? = null,
     var availability: Availability,
-    var timezoneOffsets: Set<Int>,
-    var languages: Set<String>,
+    var timezoneOffsets: Set<Int> = emptySet(),
+    var languages: Set<String> = emptySet(),
 
-    var queryCount: Int,
-    var fullPageViewCount: Int,
+    var queryCount: Int = 0,
+    var fullPageViewCount: Int = 0,
 
     // Reported by the flag icon for inappropriate content
-    var reportCount: Int,
+    var reportCount: Int = 0,
 
     // Optional flag for users to report the linked profile as
     // unabled to be contacted by discord CTA
-    var unableToContactCount: Int,
+    var unableToContactCount: Int = 0,
 
     // Managed by DB
     val createdAt: String,
     var updatedAt: String,
-    var deletedAt: String?,
+    var deletedAt: String? = null,
 ) {
     var isFavourite: Boolean = false
     companion object {

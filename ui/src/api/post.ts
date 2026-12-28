@@ -1,34 +1,40 @@
 import {
     UseMutationOptions,
     UseMutationResult,
+    useMutation,
     useQuery,
+    useQueryClient,
     UseQueryResult
 } from '@tanstack/react-query';
 import {useApiRequest} from "./apiRequest.ts";
-import {Post, PostResponseDTO, postFromApiResult, PostResponse, PostDTO} from '../common/models/post.ts';
+import {PostResponseDTO, postFromApiResult, PostResponse} from '../common/models/post.ts';
 import { getJamId } from "../common/utils/getJamId.ts";
 import { useMutationWithInvalidation } from "./mutationFactory.ts";
 
+export interface FavouritesListResponse {
+    discordId: string;
+    postIds: string[];
+}
+
 export function usePosts(searchParams: URLSearchParams): UseQueryResult<PostResponse, Error> {
     const apiRequest = useApiRequest();
+    const jamId = getJamId();
 
     const isOnlyBookmarked = searchParams.get('bookmarked') === "true"
     const path = isOnlyBookmarked ? "posts/favourites" : "posts"
-    const url = `/${path}?${searchParams}&jamId=${getJamId()}`
+    const url = `/${path}?${searchParams}&jamId=${jamId}`
 
     return useQuery({
-        queryKey: ["posts", path, Object.fromEntries(searchParams)],
+        queryKey: ["posts", jamId, path, Object.fromEntries(searchParams)],
         queryFn: () => {
             return apiRequest<PostResponseDTO>(url, {method: "GET"});
         },
-        ...{
-            select: (result: PostResponseDTO) => {
-                return {
-                    posts: result.posts.map(postFromApiResult),
-                    pagination: result.pagination
-                }
-            },
-        }
+        select: (result: PostResponseDTO) => {
+            return {
+                posts: result.posts.map(postFromApiResult),
+                pagination: result.pagination
+            }
+        },
     });
 }
 
@@ -55,7 +61,6 @@ export function useReportPostMutation(
     })
 }
 
-
 const REPORT_DMS_POST_QUERY_KEY = ["posts", "report-unable-to-contact"] as const;
 
 export interface ReportBrokenDMsPostMutationVariables {
@@ -79,34 +84,30 @@ export function useReportBrokenDMsPostMutation(
     })
 }
 
-const FAVOURITE_POST_QUERY_KEY = ["posts", "favourite"] as const;
-
 export interface FavouritePostMutationVariables {
     postId: string;
     isFavourite?: boolean;
 }
 
 export function useFavouritePostMutation(
-    opts?: UseMutationOptions<Post, Error, FavouritePostMutationVariables>
-): UseMutationResult<Post, Error, FavouritePostMutationVariables> {
+    opts?: UseMutationOptions<FavouritesListResponse, Error, FavouritePostMutationVariables>
+): UseMutationResult<FavouritesListResponse, Error, FavouritePostMutationVariables> {
     const apiRequest = useApiRequest();
-    return useMutationWithInvalidation({
-        opts,
+    const queryClient = useQueryClient();
+    return useMutation({
+        ...opts,
         mutationKey: ["posts", "favourite"],
-        invalidateKey: FAVOURITE_POST_QUERY_KEY,
         mutationFn: async (variables) => {
-            // If post is already favourited, use DELETE to remove Favourite status
             const method = variables.isFavourite ? "POST" : "DELETE";
-            const requestPayload = {
-                postId: variables.postId,
-            };
-
-            const result = await apiRequest<PostDTO>("/favourites", {
-                method: method,
-                body: requestPayload,
+            return apiRequest<FavouritesListResponse>("/favourites", {
+                method,
+                body: { postId: variables.postId },
             });
-
-            return postFromApiResult(result);
+        },
+        onSuccess(data, variables, onMutateResult, context) {
+            queryClient.invalidateQueries({ queryKey: ["posts"] });
+            queryClient.invalidateQueries({ queryKey: ["post"] });
+            opts?.onSuccess?.(data, variables, onMutateResult, context);
         },
     });
 }

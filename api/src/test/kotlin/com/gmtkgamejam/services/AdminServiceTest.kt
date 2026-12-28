@@ -2,79 +2,53 @@ package com.gmtkgamejam.services
 
 import com.gmtkgamejam.models.admin.BannedUser
 import com.gmtkgamejam.repositories.AdminRepository
-import org.junit.AfterClass
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
-import org.junit.BeforeClass
 import org.junit.Test
-import org.koin.core.context.startKoin
-import org.koin.core.context.stopKoin
-import org.koin.dsl.module
-import org.koin.test.KoinTest
-import org.koin.test.inject
 import kotlin.test.assertContentEquals
 
 class TestAdminRepository : AdminRepository {
-    companion object {
-        val bannedUsers = mutableListOf<BannedUser>()
-    }
+    val bannedUsers = mutableListOf<BannedUser>()
 
-    override fun banUser(bannedUser: BannedUser) {
+    override suspend fun banUser(bannedUser: BannedUser) {
         bannedUsers.add(bannedUser)
     }
 
-    override fun unbanUser(bannedUser: BannedUser) {
+    override suspend fun unbanUser(bannedUser: BannedUser) {
         bannedUsers.removeIf { it == bannedUser }
     }
-
 }
 
-class AdminServiceTest : KoinTest {
-    companion object {
-        private val module = module {
-            single<AdminRepository> { TestAdminRepository() }
-            single<AdminService> { AdminServiceImpl(get()) }
-        }
-
-        @BeforeClass
-        @JvmStatic
-        fun setup() {
-            startKoin {
-                modules(module)
-            }
-        }
-
-        @AfterClass
-        @JvmStatic
-        fun teardown() {
-            stopKoin()
-        }
-    }
+class AdminServiceTest {
+    private lateinit var repository: TestAdminRepository
+    private lateinit var service: AdminService
 
     @Before
-    fun beforeEach() = TestAdminRepository.bannedUsers.clear()
-
-    private val service: AdminService by inject()
+    fun beforeEach() {
+        repository = TestAdminRepository()
+        service = AdminServiceImpl(repository)
+    }
 
     @Test
-    fun `should ban a user`() = run {
+    fun `should ban a user`() = runBlocking {
         val u = BannedUser("discordId-1", "admin", "just now")
         service.banUser(u)
 
         assertContentEquals(
             listOf(u),
-            TestAdminRepository.bannedUsers
+            repository.bannedUsers
         )
     }
 
     @Test
-    fun `should unban a banned user`() = run {
+    fun `should unban a banned user`() = runBlocking {
         val u = BannedUser("discordId-1", "admin", "just now")
         service.banUser(u)
         service.unbanUser(u)
 
         assertContentEquals(
             listOf(),
-            TestAdminRepository.bannedUsers
+            repository.bannedUsers
         )
     }
 }

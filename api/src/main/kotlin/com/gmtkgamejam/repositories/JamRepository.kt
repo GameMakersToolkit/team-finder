@@ -1,38 +1,34 @@
 package com.gmtkgamejam.repositories
 
 import com.gmtkgamejam.models.jams.Jam
-import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoCollection
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.litote.kmongo.eq
-import org.litote.kmongo.findOne
-import org.litote.kmongo.getCollectionOfName
-import org.litote.kmongo.updateOne
+import com.mongodb.client.model.Filters
+import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoCollection
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.toList
+import org.bson.Document
 
 interface JamRepository {
-    fun getJams(): Collection<Jam>
-    fun updateJam(jam: Jam): Jam
-    fun getJam(jamId: String): Jam?
+    suspend fun getJams(): Collection<Jam>
+    suspend fun updateJam(jam: Jam): Jam
+    suspend fun getJam(jamId: String): Jam?
 }
 
-@Single(createdAtStart = true)
-open class JamRepositoryImpl(val client: MongoClient): JamRepository, KoinComponent {
+open class JamRepositoryImpl(client: MongoClient) : JamRepository {
     private val col: MongoCollection<Jam> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("jams")
+        .getCollection("jams")
 
-    override fun getJams(): Collection<Jam> {
-        // Can't remember what find all is
+    override suspend fun getJams(): Collection<Jam> {
         return col.find().toList()
     }
 
-    override fun updateJam(jam: Jam): Jam {
-        col.updateOne(Jam::jamId eq jam.jamId, jam)
+    override suspend fun updateJam(jam: Jam): Jam {
+        col.updateOne(Filters.eq(Jam::jamId.name, jam.jamId), Document("\$set", jam))
         return jam
     }
 
-    override fun getJam(jamId: String): Jam? {
-        return col.findOne(Jam::jamId eq jamId)
+    override suspend fun getJam(jamId: String): Jam? {
+        return col.find(Filters.eq(Jam::jamId.name, jamId)).firstOrNull()
     }
 }
