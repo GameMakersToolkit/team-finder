@@ -2,10 +2,6 @@ package com.gmtkgamejam
 
 import com.gmtkgamejam.bot.DiscordBot
 import com.gmtkgamejam.services.*
-import de.flapdoodle.embed.mongo.distribution.Version
-import de.flapdoodle.embed.mongo.transitions.Mongod
-import de.flapdoodle.embed.mongo.transitions.RunningMongodProcess
-import de.flapdoodle.reverse.TransitionWalker
 import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.server.config.*
@@ -14,29 +10,27 @@ import io.ktor.server.testing.*
 import org.junit.AfterClass
 import org.junit.BeforeClass
 import org.junit.Test
+import org.testcontainers.mongodb.MongoDBContainer
 import java.util.Base64
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 class DiModuleTest {
     companion object {
-        private lateinit var mongod: TransitionWalker.ReachedState<RunningMongodProcess>
+        private val mongo = MongoDBContainer("mongo:7")
         private lateinit var mongoUrl: String
 
         @BeforeClass
         @JvmStatic
         fun startMongo() {
-            mongod = Mongod.instance().start(Version.Main.V8_0)
-            val addr = mongod.current().serverAddress
-            mongoUrl = "mongodb://${addr.host}:${addr.port}"
+            mongo.start()
+            mongoUrl = mongo.connectionString
         }
 
         @AfterClass
         @JvmStatic
         fun stopMongo() {
-            if (::mongod.isInitialized) {
-                mongod.close()
-            }
+            mongo.stop()
         }
     }
 

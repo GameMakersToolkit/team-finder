@@ -16,10 +16,6 @@ import com.gmtkgamejam.services.AuthServiceImpl
 import com.gmtkgamejam.services.AuthTokenEncryptionService
 import com.mongodb.client.model.Filters
 import com.mongodb.kotlin.client.coroutine.MongoClient
-import de.flapdoodle.embed.mongo.distribution.Version
-import de.flapdoodle.embed.mongo.transitions.Mongod
-import de.flapdoodle.embed.mongo.transitions.RunningMongodProcess
-import de.flapdoodle.reverse.TransitionWalker
 import io.ktor.http.parametersOf
 import io.ktor.server.config.MapApplicationConfig
 import kotlinx.coroutines.flow.first
@@ -32,6 +28,7 @@ import org.junit.AfterClass
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
+import org.testcontainers.mongodb.MongoDBContainer
 import java.io.File
 import java.util.Base64
 import java.util.Date
@@ -43,15 +40,14 @@ import kotlin.test.assertTrue
 
 class MongoRepositoriesIntegrationTest {
     companion object {
-        private lateinit var mongod: TransitionWalker.ReachedState<RunningMongodProcess>
+        private val mongo = MongoDBContainer("mongo:7")
         private lateinit var client: MongoClient
 
         @BeforeClass
         @JvmStatic
         fun startMongo() {
-            mongod = Mongod.instance().start(Version.Main.V8_0)
-            val addr = mongod.current().serverAddress
-            client = MongoClient.create("mongodb://${addr.host}:${addr.port}")
+            mongo.start()
+            client = MongoClient.create(mongo.connectionString)
         }
 
         @AfterClass
@@ -60,9 +56,7 @@ class MongoRepositoriesIntegrationTest {
             if (::client.isInitialized) {
                 client.close()
             }
-            if (::mongod.isInitialized) {
-                mongod.close()
-            }
+            mongo.stop()
         }
     }
 
