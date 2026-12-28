@@ -1,35 +1,40 @@
 import { useMutation, UseMutationOptions, UseMutationResult, useQueryClient } from "@tanstack/react-query";
 import { useApiRequest } from "../../../api/apiRequest.ts";
 import { getJamId } from "../../../common/utils/getJamId.ts";
+import { Jam } from "../../../common/models/jam.ts";
 
-
-interface UpdateJamMutationVariables {
+export interface UpdateJamMutationVariables {
   jamId: string;
+  status?: string;
   start: string | number;
   end: string | number;
-  styles: object;
+  styles: Record<string, string>;
+  discordEnabled?: boolean;
+  guildId?: string;
+  guildInviteLink?: string;
+  channelId?: string;
 }
 
 export function useUpdateJamMutation(
-  opts?: UseMutationOptions<any, Error, UpdateJamMutationVariables>
-): UseMutationResult<any, Error, UpdateJamMutationVariables> {
+  opts?: UseMutationOptions<Jam, Error, UpdateJamMutationVariables>
+): UseMutationResult<Jam, Error, UpdateJamMutationVariables> {
   const jamId = getJamId();
   const apiRequest = useApiRequest();
   const queryClient = useQueryClient();
-  const UPDATE_JAM_QUERY_KEY = ["jams", jamId] as const;
 
   return useMutation({
     ...opts,
     mutationFn: async (variables) => {
-      return await apiRequest(`/jams/${jamId}`, {
+      return apiRequest<Jam>(`/jams/${jamId}`, {
         method: "PUT",
-        body: variables
+        body: variables,
       });
     },
-    mutationKey: UPDATE_JAM_QUERY_KEY,
+    mutationKey: ["jam", jamId, "update"],
     onSuccess(data, variables, onMutateResult, context) {
-      queryClient.invalidateQueries({ queryKey: ["jams", jamId] });
+      queryClient.invalidateQueries({ queryKey: ["jam", jamId] });
+      queryClient.invalidateQueries({ queryKey: ["jams"] });
       opts?.onSuccess?.(data, variables, onMutateResult, context);
-    }
+    },
   });
 }

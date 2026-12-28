@@ -9,26 +9,26 @@ import com.gmtkgamejam.models.posts.PostItem
 import com.gmtkgamejam.respondData
 import com.gmtkgamejam.respondJSON
 import com.gmtkgamejam.services.AdminService
+import com.gmtkgamejam.services.AuthService
 import com.gmtkgamejam.services.JamService
 import com.gmtkgamejam.services.PostService
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Sorts
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
-import org.koin.ktor.ext.inject
-import org.litote.kmongo.and
-import org.litote.kmongo.descending
-import org.litote.kmongo.eq
-import org.litote.kmongo.gt
+import io.ktor.server.plugins.di.*
 
 fun Application.configureAdminRouting() {
 
-    val bot: DiscordBot by inject()
-    val service: PostService by inject()
-    val adminService: AdminService by inject()
-    val jamService: JamService by inject()
+    val bot: DiscordBot by dependencies
+    val authService: AuthService by dependencies
+    val service: PostService by dependencies
+    val adminService: AdminService by dependencies
+    val jamService: JamService by dependencies
 
     routing {
         authenticate("auth-jwt-admin") {
@@ -49,14 +49,24 @@ fun Application.configureAdminRouting() {
                     get {
                         val jamId = call.parameters["jamId"]
                             ?: return@get call.respondJSON("Missing jamId", HttpStatusCode.BadRequest, "missing_jam_id")
-                        val filters = mutableListOf(PostItem::jamId eq jamId, PostItem::deletedAt eq null, PostItem::reportCount gt 0)
-                        call.respondData(service.getPosts(and(filters), descending(PostItem::reportCount), 1))
+                        val filters = listOf(
+                            Filters.eq(PostItem::jamId.name, jamId),
+                            Filters.eq(PostItem::deletedAt.name, null),
+                            Filters.gt(PostItem::reportCount.name, 0),
+                        )
+                        call.respondData(
+                            service.getPosts(
+                                Filters.and(filters),
+                                Sorts.descending(PostItem::reportCount.name),
+                                1
+                            )
+                        )
                     }
                     post("/clear") {
+                        val jamId = call.parameters["jamId"]
+                            ?: return@post call.respondJSON("Missing jamId", HttpStatusCode.BadRequest, "missing_jam_id")
                         val data = call.receive<ReportedUsersClearDto>()
-                        service.getPost(data.teamId)?.let {
-                            it.reportCount = 0
-                            service.updatePost(it)
+                        service.clearReportCount(data.teamId, jamId)?.let {
                             return@post call.respondData(it)
                         }
 
@@ -65,11 +75,15 @@ fun Application.configureAdminRouting() {
                 }
                 route("/post") {
                     delete {
+                        val jamId = call.parameters["jamId"]
+                            ?: return@delete call.respondJSON("Missing jamId", HttpStatusCode.BadRequest, "missing_jam_id")
                         val data = call.receive<DeletePostDto>()
-                        service.getPost(data.postId)?.let {
-                            service.deletePost(it)
-                            return@delete call.respondData(it)
-                        }
+                        service.getPost(data.postId, jamId)
+                            ?.takeIf { it.jamId == jamId }
+                            ?.let {
+                                service.deletePost(it)
+                                return@delete call.respondData(it)
+                            }
 
                         call.respondJSON("Post not found", status = HttpStatusCode.NotFound)
                     }
@@ -89,17 +103,19 @@ fun Application.configureAdminRouting() {
                 route("/user") {
                     post("/ban") {
                         val data = call.receive<BanUnbanUserDto>()
-                        val userToBan = BannedUser(data)
-                        adminService.banUser(userToBan).let {
-                            return@post call.respondData(mapOf("message" to "User banned"))
-                        }
+                        val adminDiscordId = authService.getTokenSet(call)?.discordId
+                            ?: return@post call.respondJSON("Unauthorized", HttpStatusCode.Unauthorized, "unauthorized")
+                        val userToBan = BannedUser(data.discordId, adminDiscordId, null)
+                        adminService.banUser(userToBan)
+                        return@post call.respondData(mapOf("message" to "User banned"))
                     }
                     post("/unban") {
                         val data = call.receive<BanUnbanUserDto>()
-                        val userToBan = BannedUser(data)
-                        adminService.unbanUser(userToBan).let {
-                            return@post call.respondData(mapOf("message" to "User unbanned"))
-                        }
+                        val adminDiscordId = authService.getTokenSet(call)?.discordId
+                            ?: return@post call.respondJSON("Unauthorized", HttpStatusCode.Unauthorized, "unauthorized")
+                        val userToUnban = BannedUser(data.discordId, adminDiscordId, null)
+                        adminService.unbanUser(userToUnban)
+                        return@post call.respondData(mapOf("message" to "User unbanned"))
                     }
                 }
             }

@@ -8,6 +8,7 @@ import com.gmtkgamejam.models.posts.dtos.PostItemCreateDto
 import com.gmtkgamejam.models.posts.dtos.PostItemUpdateDto
 import com.gmtkgamejam.repositories.PostRepository
 import io.mockk.*
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -97,12 +98,12 @@ class PostServiceTest {
     }
 
     @Test
-    fun `createPost delegates to repository`() {
+    fun `createPost delegates to repository`() = runBlocking {
         val post = mockk<PostItem>()
-        every { repository.createPost(post) } just runs
+        coEvery { repository.createPost(post) } just runs
 
         service.createPost(post)
 
-        verify(exactly = 1) { repository.createPost(post) }
+        coVerify(exactly = 1) { repository.createPost(post) }
     }
 }

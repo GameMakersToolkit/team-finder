@@ -1,11 +1,10 @@
 package com.gmtkgamejam.models.admin
 
-import com.gmtkgamejam.models.admin.dtos.BanUnbanUserDto
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class BannedUser(
     val discordId: String,
     val banningAdminId: String,
-    var bannedAt: String?,
-) {
-    constructor(dto: BanUnbanUserDto) : this(dto.discordId, dto.adminId, null)
-}
+    var bannedAt: String? = null,
+)

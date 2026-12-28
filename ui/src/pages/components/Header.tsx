@@ -1,5 +1,5 @@
-import React, {useContext, useEffect, useState} from "react";
-import {Link, useNavigate, useSearchParams} from "react-router-dom";
+import React, {useContext, useState} from "react";
+import {Link, useLocation, useSearchParams} from "react-router-dom";
 import {useUserInfo} from "../../api/userInfo.ts";
 import {login} from "../../api/login.ts";
 // Probably a better way to manage these
@@ -15,14 +15,10 @@ import { getJamId } from "../../common/utils/getJamId.ts";
 export const Header: React.FC<{isPreview: boolean}> = ({isPreview}) => {
 
     const theme = useContext(JamSpecificContext)
-    const navigate = useNavigate();
+    const location = useLocation();
 
-    const page = window.location.pathname.replaceAll("/", "");
-    const [isOnSearchPage, setIsOnSearchPage] = useState(page === theme.jamId);
-
-    useEffect(() => {
-        setIsOnSearchPage(page === theme.jamId)
-    }, [navigate]);
+    const page = location.pathname.replaceAll("/", "");
+    const isOnSearchPage = page === theme.jamId;
 
     const userInfo = useUserInfo();
     const isAdminUser = Boolean(userInfo.data?.isAdmin);

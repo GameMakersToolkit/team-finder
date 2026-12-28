@@ -15,6 +15,8 @@ import com.gmtkgamejam.services.FavouritesService
 import com.gmtkgamejam.services.InMemoryRateLimiter
 import com.gmtkgamejam.services.PostService
 import com.gmtkgamejam.validation.PostDtoValidator
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Sorts
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
@@ -24,23 +26,23 @@ import io.ktor.server.routing.*
 import io.ktor.util.*
 import kotlinx.coroutines.launch
 import org.bson.conversions.Bson
-import org.koin.ktor.ext.inject
-import org.litote.kmongo.*
+import io.ktor.server.plugins.di.*
 import org.slf4j.LoggerFactory
 import java.net.URI
 import java.time.LocalDateTime
 import kotlin.math.ceil
-import kotlin.reflect.full.memberProperties
 import kotlin.text.Regex.Companion.escape
+
+private val ALLOWED_SORT_FIELDS = setOf("createdAt", "updatedAt", "size")
 
 fun Application.configurePostRouting() {
     val logger = LoggerFactory.getLogger("PostRoutes")
 
-    val analyticsService: AnalyticsService by inject()
-    val config: com.gmtkgamejam.Config by inject()
-    val authService: AuthService by inject()
-    val service: PostService by inject()
-    val favouritesService: FavouritesService by inject()
+    val analyticsService: AnalyticsService by dependencies
+    val config: com.gmtkgamejam.Config by dependencies
+    val authService: AuthService by dependencies
+    val service: PostService by dependencies
+    val favouritesService: FavouritesService by dependencies
 
     val mutationRateLimiter = InMemoryRateLimiter(
         maxRequests = config.getString("rateLimit.postMutationsPerMinute").toIntOrNull() ?: 30,
@@ -60,8 +62,8 @@ fun Application.configurePostRouting() {
             get {
                 val start = LocalDateTime.now()
                 val params = call.parameters
-                val page = params["page"]?.toInt() ?: 1
-                val filter = and(getFilterFromParameters(params))
+                val page = params["page"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val filter = Filters.and(getFilterFromParameters(params))
                 val jamId = params["jamId"] ?: "unknown"
 
                 val posts = service.getPosts(
@@ -71,10 +73,10 @@ fun Application.configurePostRouting() {
                 )
                 val filteredCount = service.getPostCount(filter)
                 val totalCount = service.getPostCount(
-                    and(
+                    Filters.and(
                         listOfNotNull(
-                            PostItem::deletedAt eq null,
-                            params["jamId"]?.let { PostItem::jamId eq it },
+                            Filters.eq(PostItem::deletedAt.name, null),
+                            params["jamId"]?.let { Filters.eq(PostItem::jamId.name, it) },
                         )
                     )
                 )
@@ -82,12 +84,11 @@ fun Application.configurePostRouting() {
 
                 val tokenSet = authService.getTokenSet(call)
 
-                // Set isFavourite on posts for this user if they're logged in
-                tokenSet
-                    ?.let { favouritesService.getFavouritesByUserId(it.discordId) }
-                    ?.let { favouritesList ->
-                        posts.map { it.isFavourite = favouritesList.postIds.contains(it.id) }
-                    }
+                // Always set isFavourite per request (defaulting to false) so legacy stored values never leak
+                val favouriteIds = tokenSet
+                    ?.let { favouritesService.getFavouritesByUserId(it.discordId).postIds.toSet() }
+                    ?: emptySet()
+                posts.forEach { it.isFavourite = favouriteIds.contains(it.id) }
 
                 val pagination = Pagination(
                     page,
@@ -119,28 +120,23 @@ fun Application.configurePostRouting() {
             }
 
             get("{id}") {
-                val post: PostItem? = call.parameters["id"]?.let { service.getPost(it) }
+                val jamId = call.parameters["jamId"]
+                val post: PostItem? = call.parameters["id"]?.let { service.getPost(it, jamId) }
 
                 // Simple filter for full page post views
-                val jamId = call.parameters["jamId"]
                 val postBelongsToCurrentJam = jamId == null || post?.jamId == jamId
 
-                if (post?.deletedAt != null || !postBelongsToCurrentJam) {
-                    call.respondJSON("Post not found", status = HttpStatusCode.NotFound)
+                if (post == null || post.deletedAt != null || !postBelongsToCurrentJam) {
+                    return@get call.respondJSON("Post not found", status = HttpStatusCode.NotFound)
                 }
 
-                // Set isFavourite on posts for this user if they're logged in
-                authService.getTokenSet(call)
-                    ?.let { favouritesService.getFavouritesByUserId(it.discordId) }
-                    ?.let { favouritesList ->
-                        post?.isFavourite = favouritesList.postIds.contains(post.id)
-                    }
+                // Always compute isFavourite for the current caller (default false)
+                post.isFavourite = authService.getTokenSet(call)
+                    ?.let { favouritesService.getFavouritesByUserId(it.discordId).postIds.contains(post.id) }
+                    ?: false
 
-                post
-                    ?.also { launch { analyticsService.trackFullPageView(it) } }
-                    ?.let { return@get call.respondData(it) }
-
-                call.respondJSON("Post not found", status = HttpStatusCode.NotFound)
+                launch { analyticsService.trackFullPageView(post) }
+                return@get call.respondData(post)
             }
 
             authenticate("auth-jwt") {
@@ -184,7 +180,7 @@ fun Application.configurePostRouting() {
                             it
                         }
                         ?.let { service.createPostFromDto(data, it.discordId) }
-                        ?.let {
+                        ?.also {
                             logger.info("Creating post {} for user {} in jam {}", it.id, it.authorId, it.jamId)
                             service.createPost(it)
                             launch { analyticsService.trackPostMutation(it.jamId, "created") }
@@ -196,7 +192,7 @@ fun Application.configurePostRouting() {
 
                 get("favourites") {
                     val params = call.parameters
-                    val page = params["page"]?.toInt() ?: 1
+                    val page = params["page"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
 
                     val favourites = authService.getTokenSet(call)
                         ?.let { favouritesService.getFavouritesByUserId(it.discordId) }
@@ -210,15 +206,17 @@ fun Application.configurePostRouting() {
                         )
                     }
 
-                    val favouritesFilters = mutableListOf<Bson>()
-                    favourites.postIds.forEach {
-                        favouritesFilters.add(and(PostItem::id eq it, PostItem::deletedAt eq null))
+                    val favouritesFilters = favourites.postIds.map {
+                        Filters.and(
+                            Filters.eq(PostItem::id.name, it),
+                            Filters.eq(PostItem::deletedAt.name, null),
+                        )
                     }
 
                     val posts = service.getPosts(
-                        and(
-                            or(favouritesFilters),
-                            and(getFilterFromParameters(params))
+                        Filters.and(
+                            Filters.or(favouritesFilters),
+                            Filters.and(getFilterFromParameters(params))
                         ),
                         getSortFromParameters(params),
                         page
@@ -226,12 +224,12 @@ fun Application.configurePostRouting() {
                     posts.map { post -> post.isFavourite = true }
 
                     val filteredCount = service.getPostCount(
-                        and(
-                            or(favouritesFilters),
-                            and(getFilterFromParameters(params))
+                        Filters.and(
+                            Filters.or(favouritesFilters),
+                            Filters.and(getFilterFromParameters(params))
                         )
                     )
-                    val totalCount = service.getPostCount(and(or(favouritesFilters)))
+                    val totalCount = service.getPostCount(Filters.or(favouritesFilters))
 
 
                     val pagination = Pagination(
@@ -352,10 +350,8 @@ fun Application.configurePostRouting() {
                             )
                         }
 
-                        service.getPost(data.id)?.let {
-                            it.reportCount++
-                            logger.info("Incrementing report count for post {} by reporter {}", it.id, tokenSet.discordId)
-                            service.updatePost(it)
+                        service.incrementReportCount(data.id)?.let {
+                            logger.info("Incremented report count for post {} by reporter {}", it.id, tokenSet.discordId)
                             return@post call.respondData(it)
                         }
 
@@ -381,10 +377,8 @@ fun Application.configurePostRouting() {
                             )
                         }
 
-                        service.getPost(data.id)?.let {
-                            it.unableToContactCount++
-                            logger.info("Incrementing unable-to-contact count for post {} by reporter {}", it.id, tokenSet.discordId)
-                            service.updatePost(it)
+                        service.incrementUnableToContactCount(data.id)?.let {
+                            logger.info("Incremented unable-to-contact count for post {} by reporter {}", it.id, tokenSet.discordId)
                             return@post call.respondData(it)
                         }
 
@@ -397,56 +391,60 @@ fun Application.configurePostRouting() {
 }
 
 fun getFilterFromParameters(params: Parameters): List<Bson> {
-    val filters = mutableListOf(PostItem::deletedAt eq null)
+    val filters = mutableListOf<Bson>(Filters.eq(PostItem::deletedAt.name, null))
 
-    params["jamId"]?.also { filters.add(PostItem::jamId eq it) }
+    params["jamId"]?.also { filters.add(Filters.eq(PostItem::jamId.name, it)) }
 
     params["description"]?.split(',')
         ?.filter(String::isNotBlank) // Filter out empty `&description=`
-        ?.map { it -> it.trim() }
+        ?.map { it.trim() }
         // The regex is the easiest way to check if a description contains a given substring
-        ?.forEach { filters.add(PostItem::description regex escape(it).toRegex(RegexOption.IGNORE_CASE)) }
+        ?.forEach { filters.add(Filters.regex(PostItem::description.name, escape(it), "i")) }
 
     val skillsPossessedSearchMode = params["skillsPossessedSearchMode"] ?: "and"
     params["skillsPossessed"]?.split(',')
         ?.filter(String::isNotBlank) // Filter out empty `&skillsPossessed=`
         ?.mapNotNull { enumFromStringSafe<Skills>(it) }
-        ?.map { PostItem::skillsPossessed contains it }
-        ?.let { if (skillsPossessedSearchMode == "and") and(it) else or(it) }
+        ?.map { Filters.eq(PostItem::skillsPossessed.name, it.name) }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { if (skillsPossessedSearchMode == "and") Filters.and(it) else Filters.or(it) }
         ?.let(filters::add)
 
     val skillsSoughtSearchMode = params["skillsSoughtSearchMode"] ?: "and"
     params["skillsSought"]?.split(',')
         ?.filter(String::isNotBlank) // Filter out empty `&skillsSought=`
         ?.mapNotNull { enumFromStringSafe<Skills>(it) }
-        ?.map { PostItem::skillsSought contains it }
-        ?.let { if (skillsSoughtSearchMode == "and") and(it) else or(it) }
+        ?.map { Filters.eq(PostItem::skillsSought.name, it.name) }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { if (skillsSoughtSearchMode == "and") Filters.and(it) else Filters.or(it) }
         ?.let(filters::add)
 
     params["tools"]?.split(',')
-        ?.filter(String::isNotBlank) // Filter out empty `&skillsSought=`
+        ?.filter(String::isNotBlank) // Filter out empty `&tools=`
         ?.mapNotNull { enumFromStringSafe<Tools>(it) }
-        ?.map { PostItem::preferredTools contains it }
+        ?.map { Filters.eq(PostItem::preferredTools.name, it.name) }
         ?.let(filters::addAll)
 
     params["languages"]?.split(',')
         ?.filter(String::isNotBlank) // Filter out empty `&languages=`
-        ?.map { PostItem::languages contains it }
-        ?.let { filters.add(or(it)) }
+        ?.map { Filters.eq(PostItem::languages.name, it) }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { filters.add(Filters.or(it)) }
 
     params["availability"]?.split(',')
         ?.filter(String::isNotBlank) // Filter out empty `&availability=`
         ?.mapNotNull { enumFromStringSafe<Availability>(it) }
-        ?.map { PostItem::availability eq it }
+        ?.map { Filters.eq(PostItem::availability.name, it.name) }
+        ?.takeIf { it.isNotEmpty() }
         // Availabilities are mutually exclusive, so treat it as inclusion search
-        ?.let { filters.add(or(it)) }
+        ?.let { filters.add(Filters.or(it)) }
 
     // If no timezones sent, lack of filters will search all timezones
     if (params["timezoneStart"] != null && params["timezoneEnd"] != null) {
         val timezoneStart = params["timezoneStart"]?.toIntOrNull()
         val timezoneEnd = params["timezoneEnd"]?.toIntOrNull()
 
-        if (timezoneStart == null || timezoneEnd == null) {
+        if (timezoneStart == null || timezoneEnd == null || timezoneStart !in -12..12 || timezoneEnd !in -12..12) {
             return filters
         }
 
@@ -465,20 +463,19 @@ fun getFilterFromParameters(params: Parameters): List<Bson> {
         // Add all timezone searches as eq checks
         // It's brute force, but easier to confirm
         timezones
-            .map { PostItem::timezoneOffsets contains it }
-            .let { filters.add(or(it)) }
+            .map { Filters.eq(PostItem::timezoneOffsets.name, it) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { filters.add(Filters.or(it)) }
     }
 
     return filters
 }
 
 fun getSortFromParameters(params: Parameters): Bson {
-    val sortByFieldName = params["sortBy"] ?: "createdAt"
-    val sortByField = PostItem::class.memberProperties.first { prop -> prop.name == sortByFieldName }
-    return when (params["sortDir"].toString()) {
-        "asc" -> ascending(sortByField)
-        "desc" -> descending(sortByField)
-        else -> descending(sortByField)
+    val sortByFieldName = params["sortBy"]?.takeIf { it in ALLOWED_SORT_FIELDS } ?: "createdAt"
+    return when (params["sortDir"]) {
+        "asc" -> Sorts.ascending(sortByFieldName)
+        else -> Sorts.descending(sortByFieldName)
     }
 }
 

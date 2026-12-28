@@ -125,6 +125,19 @@ const MyPostPage: React.FC = () => {
     const { mutate: save } = useMyPostMutation({onSuccess: onSubmitSuccess});
     const deletePostMutation = useDeleteMyPostMutation({onSuccess: onDeleteSuccess});
 
+    if (userInfo.isError) {
+      return (
+        <main>
+          <ErrorDisplay
+            title="Unable to verify login"
+            message={userInfo.error?.message || "Failed to load your account information."}
+            actionLabel="Retry"
+            onAction={() => void userInfo.refetch()}
+          />
+        </main>
+      );
+    }
+
     /** Ensure user is logged in to view the page; give them enough information to see what's happening */
     if (userInfo?.isLoading || !userInfo.data) {
       return (
@@ -153,7 +166,7 @@ const MyPostPage: React.FC = () => {
                 >
                     {(params: FormikProps<PostFormValues>) => (
                         <>
-                            <h1 className="text-3xl my-4">Create New Post</h1>
+                            <h1 className="text-3xl my-4">{post ? "Edit Your Post" : "Create New Post"}</h1>
                             <MyPost params={params}
                                     hasPost={Boolean(post)}
                             />

@@ -8,7 +8,6 @@ import { iiicon } from "../../../common/utils/iiicon";
 import { skills } from "../../../common/models/skills";
 import { useApiRequest } from "../../../api/apiRequest";
 import { useState } from "react";
-import { useAuth } from "../../../api/AuthContext";
 import { getJamId } from "../../../common/utils/getJamId.ts";
 
 export const Moderation = () => {
@@ -22,13 +21,14 @@ export const Moderation = () => {
 }
 
 const ReportedPostList = () => {
+    const jamId = getJamId();
     const req = useApiRequest();
     const { data, isLoading, isError } = useQuery<Post[]>({
         queryFn: async () => {
-            const res = await req<Post[]>(`/${getJamId()}/admin/reports`);
+            const res = await req<Post[]>(`/${jamId}/admin/reports`);
             return res;
         },
-        queryKey: ['reported'],
+        queryKey: ['reported', jamId],
     });
     if(isLoading) {
         return <>loading ...</>;
@@ -46,10 +46,9 @@ const ReportedPostList = () => {
 }
 
 const ReportedPost = ({ post }: { post: Post }) => {
-    const auth = useAuth();
     const { mutate: dismiss } = useDismiss(post.id);
     const { mutate: deletePost } = useDelete(post.id);
-    const { mutate: deleteAndBan } = useDeleteAndBan(post, auth?.token ?? '');
+    const { mutate: deleteAndBan } = useDeleteAndBan(post);
     const [ menuOpen, setMenuOpen ] = useState(false);
     return (
         <section className="c-post-tile c-reported-post">
@@ -112,59 +111,65 @@ const ReportedPost = ({ post }: { post: Post }) => {
 }
 
 const useDismiss = (id: string) => {
+    const jamId = getJamId();
     const req = useApiRequest();
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: () => {
-            const res = req(`/${getJamId()}/admin/reports/clear`, {
+            return req(`/${jamId}/admin/reports/clear`, {
                 method: 'POST',
                 body: { teamId: id },
-            })
-            return res;
+            });
         },
-        mutationKey: ["reported"],
+        mutationKey: ["reported", jamId, "dismiss"],
         onSuccess: () => {
-            queryClient.invalidateQueries({queryKey: ["reported"]});
+            queryClient.invalidateQueries({ queryKey: ["reported", jamId] });
+            queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "reports", jamId] });
         }
     })
 }
 
 const useDelete = (id: string) => {
+    const jamId = getJamId();
     const req = useApiRequest();
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: () => {
-            const res = req(`/${getJamId()}/admin/post`, {
+            return req(`/${jamId}/admin/post`, {
                 method: "DELETE",
                 body: { postId: id },
             });
-            return res;
         },
-        mutationKey: ["reported"],
+        mutationKey: ["reported", jamId, "delete"],
         onSuccess: () => {
-            queryClient.invalidateQueries({queryKey: ["reported"]});
+            queryClient.invalidateQueries({ queryKey: ["reported", jamId] });
+            queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "reports", jamId] });
+            queryClient.invalidateQueries({ queryKey: ["posts", jamId] });
         }
     })
 }
 
-const useDeleteAndBan = (post: Post, adminId: string) => {
+const useDeleteAndBan = (post: Post) => {
+    const jamId = getJamId();
     const req = useApiRequest();
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: () => {
-            const deleteRes = req(`/${getJamId()}/admin/post`, {
+            const deleteRes = req(`/${jamId}/admin/post`, {
                 method: "DELETE",
                 body: { postId: post.id },
             });
-            const banRes = req(`/${getJamId()}/admin/user/ban`, {
+            const banRes = req(`/${jamId}/admin/user/ban`, {
                 method: "POST",
-                body: { discordId: post.authorId, adminId: adminId },
-            }).then(msg => ({ msg: msg }));
+                body: { discordId: post.authorId },
+            }).then(msg => ({ msg }));
             return Promise.all([deleteRes, banRes]);
         },
-        mutationKey: ["reported"],
+        mutationKey: ["reported", jamId, "deleteAndBan"],
         onSuccess: () => {
-            queryClient.invalidateQueries({queryKey: ["reported"]});
+            queryClient.invalidateQueries({ queryKey: ["reported", jamId] });
+            queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "reports", jamId] });
+            queryClient.invalidateQueries({ queryKey: ["posts", jamId] });
         }
     })
 }

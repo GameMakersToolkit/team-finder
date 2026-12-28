@@ -82,12 +82,17 @@ export const SearchFormWrapper: React.FC<{
 const AutoSave: React.FC<{debounceMs: number}> = ({ debounceMs }) => {
     const formik = useFormikContext<SearchParameters>();
     const [_, setLastSaved] = React.useState("");
+    const prevValuesRef = React.useRef(formik.values);
     const debouncedSubmit = React.useCallback(
         debounce(() => {formik.submitForm().then(() => setLastSaved(new Date().toISOString()))}, debounceMs),
         [debounceMs, formik.submitForm]
     );
 
     React.useEffect(() => {
+        if (prevValuesRef.current === formik.values) {
+            return;
+        }
+        prevValuesRef.current = formik.values;
         debouncedSubmit();
     }, [debouncedSubmit, formik.values]);
 

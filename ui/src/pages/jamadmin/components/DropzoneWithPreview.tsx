@@ -9,16 +9,30 @@ export const DropzoneWithPreview: React.FC<{
 }> = ({ label, ctx, currentImagePreview, onUploadImage, isUploading }) => {
   const [preview, setPreview] = React.useState<string | null>(currentImagePreview);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const objectUrlRef = React.useRef<string | null>(null);
 
   // Sync preview with currentImagePreview from parent
   React.useEffect(() => {
     setPreview(currentImagePreview);
   }, [currentImagePreview]);
 
+  React.useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+    };
+  }, []);
+
   const handleFiles = (files: FileList | null) => {
     if (files && files[0]) {
       const file = files[0];
-      setPreview(URL.createObjectURL(file));
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(file);
+      objectUrlRef.current = nextUrl;
+      setPreview(nextUrl);
       onUploadImage(file, ctx, setUploading);
     }
   };
@@ -60,7 +74,7 @@ export const DropzoneWithPreview: React.FC<{
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept=".png,.jpg,.jpeg,.webp,.gif,.ico,.bmp,.avif,.jfif,.heic,.heif"
           style={{ display: "none" }}
           onChange={onChange}
           disabled={uploading}

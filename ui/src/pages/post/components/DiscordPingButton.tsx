@@ -2,13 +2,12 @@ import React from "react";
 import {toast} from "react-hot-toast";
 import { DiscordActionPill } from "./DiscordActionPill.tsx";
 import { MutateOptions } from "@tanstack/react-query";
-import { CreateBotDmMutationVariables } from "../../../api/bot.ts";
-import { Post } from "../../../common/models/post.ts";
+import { CreateBotDmMutationVariables, CreateBotDmResponse } from "../../../api/bot.ts";
 
 interface DiscordPingMutation {
   mutate: (
     variables: CreateBotDmMutationVariables,
-    options?: MutateOptions<Post, Error, CreateBotDmMutationVariables>
+    options?: MutateOptions<CreateBotDmResponse, Error, CreateBotDmMutationVariables>
   ) => void;
 }
 

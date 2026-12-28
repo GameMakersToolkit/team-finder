@@ -9,20 +9,22 @@ import com.gmtkgamejam.respondJSON
 import com.gmtkgamejam.discord.getUserInfoAsync
 import com.gmtkgamejam.models.auth.AuthTokenSet
 import com.gmtkgamejam.services.AuthService
+import io.ktor.client.*
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
-import org.koin.ktor.ext.inject
+import io.ktor.server.plugins.di.*
 import java.security.SecureRandom
 import java.util.*
 
 fun Application.configureAuthRouting() {
 
-    val config: Config by inject()
-    val service: AuthService by inject()
+    val config: Config by dependencies
+    val service: AuthService by dependencies
+    val httpClient: HttpClient by dependencies
 
     routing {
         authenticate("auth-oauth-discord") {
@@ -54,14 +56,14 @@ fun Application.configureAuthRouting() {
                     .sign(Algorithm.HMAC256(secret))
 
                 call.principal<OAuthAccessTokenResponse.OAuth2>()?.let {
-                    val user = getUserInfoAsync(it.accessToken)
+                    val user = getUserInfoAsync(httpClient, it.accessToken)
                     val tokenSet = AuthTokenSet(
                         randomId,
                         jamId,
                         user.id,
                         it.accessToken,
                         it.tokenType,
-                        Date(System.currentTimeMillis() + it.expiresIn),
+                        Date(System.currentTimeMillis() + it.expiresIn * 1000L),
                         it.refreshToken
                     )
                     service.storeTokenSet(tokenSet)

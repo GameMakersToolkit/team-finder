@@ -1,19 +1,23 @@
 package com.gmtkgamejam
 
 import com.gmtkgamejam.routing.*
+import com.gmtkgamejam.services.AuthService
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
 import io.ktor.server.plugins.contentnegotiation.*
 import io.ktor.server.plugins.cors.routing.*
-import org.koin.ktor.ext.inject
+import io.ktor.server.plugins.di.*
 import kotlinx.serialization.json.Json
 import java.net.URI
 
 fun main(args: Array<String>): Unit = io.ktor.server.netty.EngineMain.main(args)
 
 @Suppress("unused")
-fun Application.appModule() {
+suspend fun Application.appModule() {
+    val authService: AuthService by dependencies
+    authService.initialize()
+
     configureHealthcheckRouting()
     configureRequestHandling()
     configureErrorHandling()
@@ -27,13 +31,14 @@ fun Application.appModule() {
 }
 
 fun Application.configureRequestHandling() {
-    val config: Config by inject()
+    val config: Config by dependencies
 
     install(ContentNegotiation) {
         json(Json {
             prettyPrint = true
             isLenient = true
             ignoreUnknownKeys = true
+            encodeDefaults = true
         })
     }
 

@@ -62,28 +62,29 @@ export const Dashboard = () => {
   }
 
     const onSubmitForm = (params: FormikFormParameters, setSubmitting: (a: boolean) => void) => {
-      toast.dismiss()
-      // Why have I done it like this
-      theme.status = params.status
-      theme.start = new Date(params.startDateTime).getTime()
-      theme.end = new Date(params.endDateTime).getTime()
-      theme.discordEnabled = params.discordEnabled ?? false
-      theme.guildId = params.guildId ?? ""
-      theme.guildInviteLink = params.guildInviteLink ?? ""
-      theme.channelId = params.channelId ?? ""
-      theme.styles = {
-        ...theme.styles,
-        "support-contact-url": params.supportContactUrl ?? "",
-        "support-contact-label": params.supportContactLabel ?? "",
-        "support-contact-handle": params.supportContactHandle ?? "",
-        "support-disclaimer": params.supportDisclaimer ?? "",
-      }
+      toast.dismiss();
+      const updatedTheme = {
+        ...theme,
+        status: params.status,
+        start: new Date(params.startDateTime).getTime(),
+        end: new Date(params.endDateTime).getTime(),
+        discordEnabled: params.discordEnabled ?? false,
+        guildId: params.guildId ?? "",
+        guildInviteLink: params.guildInviteLink ?? "",
+        channelId: params.channelId ?? "",
+        styles: {
+          ...theme.styles,
+          "support-contact-url": params.supportContactUrl ?? "",
+          "support-contact-label": params.supportContactLabel ?? "",
+          "support-contact-handle": params.supportContactHandle ?? "",
+          "support-disclaimer": params.supportDisclaimer ?? "",
+        },
+      };
 
-      mutation.mutate(theme)
-      setTimeout(() => {
-        setSubmitting(false)
-      }, 800)
-      localStorage.removeItem(getPreviewCacheKey(theme.jamId))
+      mutation.mutate(updatedTheme, {
+        onSettled: () => setSubmitting(false),
+      });
+      localStorage.removeItem(getPreviewCacheKey(theme.jamId));
     }
 
     const onSubmitSuccess = () => {
@@ -222,7 +223,7 @@ export const Dashboard = () => {
                   <h3 className="text-2xl text-center mb-4">Jam Admins</h3>
                   <div className="c-form-block grid grid-cols-1 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-3 gap-4 mb-16">
                     {Object.values(theme?.adminInfo ?? {}).map(admin => (
-                      <div className="bg-[var(--theme-primary)] rounded-xl mx-auto py-3 px-6 text-center font-semibold text-sm">
+                      <div key={admin.discordId} className="bg-[var(--theme-primary)] rounded-xl mx-auto py-3 px-6 text-center font-semibold text-sm">
                         <p>{admin.username}</p>
                         <span className="text-xs">({admin.discordId})</span>
                       </div>

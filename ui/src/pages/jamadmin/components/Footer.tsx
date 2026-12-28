@@ -41,35 +41,40 @@ export const Footer = () => {
     const formData = new FormData();
     formData.append("file", file);
 
-    const response = await apiRequest(`/jams/${theme.jamId}/image?ctx=${ctx}`, {
-      isFileUpload: true,
-      method: "POST",
-      body: formData,
-    });
+    try {
+      const response = await apiRequest(`/jams/${theme.jamId}/image?ctx=${ctx}`, {
+        isFileUpload: true,
+        method: "POST",
+        body: formData,
+      });
 
-    setUploading(false);
-    setUploadingStates(prev => ({ ...prev, [ctx]: false }));
-    if (response && typeof response === 'object' && 'message' in response) {
-      toast.success(`Image upload complete!`);
+      if (response && typeof response === 'object' && 'message' in response) {
+        toast.success(`Image upload complete!`);
+      }
+    } finally {
+      setUploading(false);
+      setUploadingStates(prev => ({ ...prev, [ctx]: false }));
     }
   };
 
   const onSubmitForm = (params: FooterFormParameters, setSubmitting: (a: boolean) => void) => {
     toast.dismiss();
-    theme.styles = {
-      ...theme.styles,
-      "footer-primary-label": params.footerPrimaryLabel ?? "",
-      "footer-primary-url": params.footerPrimaryUrl ?? "",
-      "footer-secondary-label": params.footerSecondaryLabel ?? "",
-      "footer-secondary-url": params.footerSecondaryUrl ?? "",
-      "footer-tertiary-label": params.footerTertiaryLabel ?? "",
-      "footer-tertiary-url": params.footerTertiaryUrl ?? "",
+    const updatedTheme = {
+      ...theme,
+      styles: {
+        ...theme.styles,
+        "footer-primary-label": params.footerPrimaryLabel ?? "",
+        "footer-primary-url": params.footerPrimaryUrl ?? "",
+        "footer-secondary-label": params.footerSecondaryLabel ?? "",
+        "footer-secondary-url": params.footerSecondaryUrl ?? "",
+        "footer-tertiary-label": params.footerTertiaryLabel ?? "",
+        "footer-tertiary-url": params.footerTertiaryUrl ?? "",
+      },
     };
 
-    mutation.mutate(theme);
-    setTimeout(() => {
-      setSubmitting(false);
-    }, 800);
+    mutation.mutate(updatedTheme, {
+      onSettled: () => setSubmitting(false),
+    });
     localStorage.removeItem(getPreviewCacheKey(theme.jamId));
   };
 

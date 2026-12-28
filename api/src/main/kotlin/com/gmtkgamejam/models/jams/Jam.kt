@@ -9,17 +9,16 @@ data class Jam(
     var status: JamStatus,
     var start: Long,
     var end: Long,
-    var styles: Map<String, String>,
-    val adminIds: List<String>,
+    var styles: Map<String, String> = emptyMap(),
+    val adminIds: List<String> = emptyList(),
     var guildId: String,
     var channelId: String,
-    var guildInviteLink: String?,
+    var guildInviteLink: String? = null,
     var discordEnabled: Boolean = true,
-    var deletedAt: String? = null
-) {
-    lateinit var adminInfo: Map<String, AdminInfo>
-    lateinit var bgImageUrl: String
-    lateinit var logoLargeUrl: String
-    lateinit var logoStackedUrl: String
-    lateinit var faviconUrl: String
-}
+    var deletedAt: String? = null,
+    var adminInfo: Map<String, AdminInfo> = emptyMap(),
+    var bgImageUrl: String = "",
+    var logoLargeUrl: String = "",
+    var logoStackedUrl: String = "",
+    var faviconUrl: String = "",
+)

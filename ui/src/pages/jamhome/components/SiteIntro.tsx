@@ -15,8 +15,6 @@ export const SiteIntro = () => {
         ? {target: jamStart, label: "The jam starts in", visible: true}
         : submissionsClose ? {target: submissionsClose, label: "Submissions close in", visible: now < submissionsClose} : null;
 
-    console.log(countdown)
-
     return (<div className="mb-8 sm:mb-8">
             <img
                 className="m-auto mb-2"

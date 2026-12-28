@@ -1,4 +1,6 @@
+import { useCallback } from "react";
 import { useAuth, useAuthActions } from "./AuthContext";
+import { getJamId } from "../common/utils/getJamId.ts";
 import { toast } from "react-hot-toast";
 import {
   ApiErrorPayload,
@@ -149,42 +151,31 @@ export async function apiRequest<T>(
   return unwrapApiSuccess<T>(rawBody);
 }
 
-// /**
-//  * @returns Query string representation of input, not including the leading "?"
-//  */
-// export function toQueryString(
-//   input: Record<string, string | null | undefined>
-// ): string {
-//   const params = new URLSearchParams();
-//   Object.entries(input).forEach(([key, value]) => {
-//     if (value != null) {
-//       params.append(key, value);
-//     }
-//   });
-//   return params.toString();
-// }
-
 /**
  * A hook that pre-populates the apiRequest() function from context
  */
 export function useApiRequest() {
-  const { token } = useAuth() ?? {};
+  const jamId = getJamId();
   const auth = useAuth();
   const { logout } = useAuthActions();
-  const jamToken = auth?.token;
-  return <T>(path: string, apiRequestOptions: ApiRequestOptions = {}) => {
-    return apiRequest<T>(
-      path,
-      {
-        logout: () => {
-          if (jamToken) {
-            logout("*");
-          }
+  const token = auth?.token;
+
+  return useCallback(
+    <T,>(path: string, apiRequestOptions: ApiRequestOptions = {}) => {
+      return apiRequest<T>(
+        path,
+        {
+          logout: () => {
+            if (token) {
+              logout(jamId || "*");
+            }
+          },
         },
-      },
-      { authToken: token, ...apiRequestOptions }
-    );
-  };
+        { authToken: token, ...apiRequestOptions }
+      );
+    },
+    [jamId, logout, token]
+  );
 }
 
 /*

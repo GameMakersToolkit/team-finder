@@ -18,30 +18,22 @@ import { useUserInfo } from "./userInfo";
 import { useContext } from "react";
 import { JamSpecificContext } from "../common/components/JamSpecificStyling.tsx";
 
-const MY_POST_QUERY_KEY = ["posts", "mine"] as const;
-const DELETE_MY_POST_QUERY_KEY = ["posts", "mine", "delete"] as const;
+const myPostQueryKey = (jamId: string) => ["posts", "mine", jamId] as const;
 
 export function useMyPostQuery(
-  opts?: UseQueryOptions<
-    Post | null,
-    Error,
-    Post | null,
-    typeof MY_POST_QUERY_KEY
-  >
+  opts?: Omit<UseQueryOptions<Post | null, Error, Post | null, ReturnType<typeof myPostQueryKey>>, "queryKey" | "queryFn">
 ): UseQueryResult<Post | null, Error> {
   const theme = useContext(JamSpecificContext);
   const hasAuth = Boolean(useAuth());
   const apiRequest = useApiRequest();
   return useQuery({
-    queryKey: MY_POST_QUERY_KEY,
+    queryKey: myPostQueryKey(theme.jamId),
     queryFn: () =>
-        expectNotFound(apiRequest<PostDTO>(`/posts/mine?jamId=${theme.jamId}`)).then(
-            (result) => result && postFromApiResult(result)
-        ),
-    ...{
-      ...opts,
-      enabled: hasAuth && (opts?.enabled ?? true),
-    }
+      expectNotFound(apiRequest<PostDTO>(`/posts/mine?jamId=${theme.jamId}`)).then(
+        (result) => result && postFromApiResult(result)
+      ),
+    ...opts,
+    enabled: hasAuth && (opts?.enabled ?? true),
   });
 }
 
@@ -61,22 +53,24 @@ export interface MyPostMutationVariables {
 export function useMyPostMutation(
   opts?: UseMutationOptions<Post, Error, MyPostMutationVariables>
 ): UseMutationResult<Post, Error, MyPostMutationVariables> {
-  const theme = useContext(JamSpecificContext)
+  const theme = useContext(JamSpecificContext);
   const userInfo = useUserInfo();
   const apiRequest = useApiRequest();
   const queryClient = useQueryClient();
+  const queryKey = myPostQueryKey(theme.jamId);
+
   return useMutation({
     ...opts,
     mutationFn: async (variables) => {
-      const existing = queryClient.getQueryData<Post | null>(MY_POST_QUERY_KEY);
+      const existing = queryClient.getQueryData<Post | null>(queryKey);
       const payload = {
         ...variables,
         timezoneOffsets: variables.timezoneOffsets.map((offset) => Number(offset)),
       };
       const updatePayload = { ...payload };
       delete (updatePayload as { jamId?: string }).jamId;
-      let result;
 
+      let result;
       if (existing) {
         result = await apiRequest<PostDTO>(`/posts/mine?jamId=${theme.jamId}`, {
           method: "PUT",
@@ -97,9 +91,10 @@ export function useMyPostMutation(
       }
       return postFromApiResult(result);
     },
-    mutationKey: ["posts", "mine", "update"],
+    mutationKey: ["posts", "mine", theme.jamId, "update"],
     onSuccess(data, variables, onMutateResult, context) {
-      queryClient.invalidateQueries({queryKey: MY_POST_QUERY_KEY});
+      queryClient.invalidateQueries({ queryKey });
+      queryClient.invalidateQueries({ queryKey: ["posts", theme.jamId] });
       opts?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });
@@ -108,24 +103,29 @@ export function useMyPostMutation(
 export interface DeleteMyPostMutationVariables {
   postId: string;
 }
+
+export interface DeleteMyPostResponse {
+  message: string;
+}
+
 export function useDeleteMyPostMutation(
-  opts?: UseMutationOptions<Post, Error, DeleteMyPostMutationVariables>
-): UseMutationResult<Post, Error, DeleteMyPostMutationVariables> {
-  const theme = useContext(JamSpecificContext)
+  opts?: UseMutationOptions<DeleteMyPostResponse, Error, DeleteMyPostMutationVariables>
+): UseMutationResult<DeleteMyPostResponse, Error, DeleteMyPostMutationVariables> {
+  const theme = useContext(JamSpecificContext);
   const apiRequest = useApiRequest();
   const queryClient = useQueryClient();
   return useMutation({
     ...opts,
     mutationFn: async (variables) => {
-      const result = await apiRequest<PostDTO>(`/posts/mine?jamId=${theme.jamId}`, {
+      return apiRequest<DeleteMyPostResponse>(`/posts/mine?jamId=${theme.jamId}`, {
         method: "DELETE",
         body: variables,
       });
-      return postFromApiResult(result);
     },
     mutationKey: [theme.jamId, "posts", "mine", "delete"],
     onSuccess(data, variables, onMutateResult, context) {
-      queryClient.invalidateQueries({queryKey: DELETE_MY_POST_QUERY_KEY});
+      queryClient.invalidateQueries({ queryKey: myPostQueryKey(theme.jamId) });
+      queryClient.invalidateQueries({ queryKey: ["posts", theme.jamId] });
       opts?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });

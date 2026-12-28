@@ -22,7 +22,6 @@ export const JamInsights: React.FC = () => {
   });
 
   const totalPosts = postsQuery.data?.pagination.totalCount ?? 0;
-  const postsOnCurrentPage = postsQuery.data?.posts.length ?? 0;
   const reportedPostsShown = reportsQuery.data?.length ?? 0;
   const highestReportCount = reportsQuery.data?.reduce((max, post) => Math.max(max, post.reportCount), 0) ?? 0;
 

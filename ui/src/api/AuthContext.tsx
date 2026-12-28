@@ -59,8 +59,12 @@ export function useAuthActions(): AuthActions {
                     safeRemoveItem(key);
                 }
             });
+            queryClient.removeQueries({ queryKey: ["userInfo"] });
+            queryClient.removeQueries({ queryKey: ["posts", "mine"] });
         } else {
             safeRemoveItem(`${LOCAL_STORAGE_KEY}:${jamId}`);
+            queryClient.removeQueries({ queryKey: ["userInfo", jamId] });
+            queryClient.removeQueries({ queryKey: ["posts", "mine", jamId] });
         }
         setState(null);
         queryClient.invalidateQueries();
@@ -87,7 +91,7 @@ export function AuthContextProvider({
   const value: AuthContextValue = React.useMemo(
     () => ({
       currentState,
-      setState: (state: AuthState | null) => setAuthState(state),
+      setState: setAuthState,
     }),
     [currentState]
   );

@@ -3,53 +3,51 @@ package com.gmtkgamejam.repositories
 import com.gmtkgamejam.models.analytivs.AnalyticsCommonEvents
 import com.gmtkgamejam.models.analytivs.AnalyticsMetricCounter
 import com.gmtkgamejam.models.analytivs.AnalyticsViewEvent
-import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoCollection
+import com.mongodb.client.model.Filters
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates.combine
 import com.mongodb.client.model.Updates.inc
 import com.mongodb.client.model.Updates.setOnInsert
+import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoCollection
 import org.bson.Document
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.litote.kmongo.eq
-import org.litote.kmongo.findOne
-import org.litote.kmongo.getCollectionOfName
-import org.litote.kmongo.updateOne
 
 interface AnalyticsRepository {
-    fun trackQuery(jamId: String, queryParams: Map<String, List<String>>)
-    fun trackLogin(jamId: String)
-    fun trackPostMutation(jamId: String, action: String)
-    fun trackHomepageView(jamId: String, viewerKey: String)
+    suspend fun trackQuery(jamId: String, queryParams: Map<String, List<String>>)
+    suspend fun trackLogin(jamId: String)
+    suspend fun trackPostMutation(jamId: String, action: String)
+    suspend fun trackHomepageView(jamId: String, viewerKey: String)
 }
 
-@Single(createdAtStart = true)
-open class AnalyticsRepositoryImpl(val client: MongoClient) : AnalyticsRepository, KoinComponent {
+open class AnalyticsRepositoryImpl(client: MongoClient) : AnalyticsRepository {
     protected val col: MongoCollection<AnalyticsCommonEvents> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("analytics-events")
+        .getCollection("analytics-events")
 
     protected val viewCol: MongoCollection<AnalyticsViewEvent> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("analytics-view-events")
+        .getCollection("analytics-view-events")
 
     protected val metricCol: MongoCollection<AnalyticsMetricCounter> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("analytics-metric-counters")
+        .getCollection("analytics-metric-counters")
 
     protected val uniqueHomepageViewCol: MongoCollection<Document> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("analytics-homepage-unique-views")
+        .getCollection("analytics-homepage-unique-views")
 
-    override fun trackQuery(jamId: String, queryParams: Map<String, List<String>>) {
+    override suspend fun trackQuery(jamId: String, queryParams: Map<String, List<String>>) {
         val normalizedJamId = jamId.ifBlank { "unknown" }
         val key = queryParams.toString()
 
-        val record = viewCol.findOne(AnalyticsViewEvent::query eq key) ?: AnalyticsViewEvent(key, 0)
-        record.count += 1
-
-        viewCol.updateOne(AnalyticsViewEvent::query eq key, record, UpdateOptions().upsert(true))
+        viewCol.updateOne(
+            Filters.eq(AnalyticsViewEvent::query.name, key),
+            combine(
+                setOnInsert(AnalyticsViewEvent::query.name, key),
+                inc(AnalyticsViewEvent::count.name, 1),
+            ),
+            UpdateOptions().upsert(true)
+        )
 
         queryParams["description"]
             ?.flatMap { it.split(',') }
@@ -82,25 +80,29 @@ open class AnalyticsRepositoryImpl(val client: MongoClient) : AnalyticsRepositor
         }
     }
 
-    override fun trackLogin(jamId: String) {
-        val record: AnalyticsCommonEvents = col.findOne(AnalyticsCommonEvents::id eq "events") ?: AnalyticsCommonEvents("events", 0)
-        record.loginCount += 1
-
-        col.updateOne(AnalyticsCommonEvents::id eq "events", record, UpdateOptions().upsert(true))
+    override suspend fun trackLogin(jamId: String) {
+        col.updateOne(
+            Filters.eq(AnalyticsCommonEvents::id.name, "events"),
+            combine(
+                setOnInsert(AnalyticsCommonEvents::id.name, "events"),
+                inc(AnalyticsCommonEvents::loginCount.name, 1),
+            ),
+            UpdateOptions().upsert(true)
+        )
         incrementCounter(jamId.ifBlank { "unknown" }, "login", "source=userinfo")
     }
 
-    override fun trackPostMutation(jamId: String, action: String) {
+    override suspend fun trackPostMutation(jamId: String, action: String) {
         incrementCounter(jamId.ifBlank { "unknown" }, "post_mutation", "action=$action")
     }
 
-    override fun trackHomepageView(jamId: String, viewerKey: String) {
+    override suspend fun trackHomepageView(jamId: String, viewerKey: String) {
         val normalizedJamId = jamId.ifBlank { "unknown" }
         incrementCounter(normalizedJamId, "homepage_view", "scope=total")
 
         val uniqueKey = "${normalizedJamId}|$viewerKey"
         val uniqueInsertResult = uniqueHomepageViewCol.updateOne(
-            com.mongodb.client.model.Filters.eq("_id", uniqueKey),
+            Filters.eq("_id", uniqueKey),
             combine(
                 setOnInsert("_id", uniqueKey),
                 setOnInsert("jamId", normalizedJamId),
@@ -114,11 +116,10 @@ open class AnalyticsRepositoryImpl(val client: MongoClient) : AnalyticsRepositor
         }
     }
 
-
-    private fun incrementCounter(jamId: String, metric: String, label: String) {
+    private suspend fun incrementCounter(jamId: String, metric: String, label: String) {
         val counterId = "${jamId}|${metric}|${label}"
         metricCol.updateOne(
-            AnalyticsMetricCounter::id eq counterId,
+            Filters.eq(AnalyticsMetricCounter::id.name, counterId),
             combine(
                 setOnInsert(AnalyticsMetricCounter::id.name, counterId),
                 setOnInsert(AnalyticsMetricCounter::jamId.name, jamId),

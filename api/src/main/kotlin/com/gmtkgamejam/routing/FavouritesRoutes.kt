@@ -11,12 +11,12 @@ import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
-import org.koin.ktor.ext.inject
+import io.ktor.server.plugins.di.*
 
 fun Application.configureFavouritesRouting() {
 
-    val authService: AuthService by inject()
-    val favouritesService: FavouritesService by inject()
+    val authService: AuthService by dependencies
+    val favouritesService: FavouritesService by dependencies
 
     routing {
         authenticate("auth-jwt") {

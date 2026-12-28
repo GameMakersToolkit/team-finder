@@ -1,17 +1,17 @@
 package com.gmtkgamejam.routing
 
-import com.mongodb.client.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoClient
 import io.ktor.http.*
 import io.ktor.server.application.*
+import io.ktor.server.plugins.di.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import org.bson.Document
-import org.koin.ktor.ext.inject
 
 fun Application.configureHealthcheckRouting() {
-    val client: MongoClient by inject()
+    val client: MongoClient by dependencies
 
     routing {
         get("/health") {
@@ -50,7 +50,7 @@ private suspend fun evaluateMongoHealth(client: MongoClient): HealthStatus {
         var isDbAvailable = false
         withTimeout(300L) {
             val db = client.getDatabase("team-finder")
-            val pingResult = db.runCommand(Document("ping", 1)).append("maxTimeMS", 200)
+            val pingResult = db.runCommand(Document("ping", 1).append("maxTimeMS", 200))
             isDbAvailable = pingResult["ok"].toString() == "1" || pingResult["ok"].toString() == "1.0"
         }
         if (isDbAvailable) HealthStatus(isUp = true) else HealthStatus(isUp = false, reason = "unavailable")

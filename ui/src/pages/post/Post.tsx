@@ -201,7 +201,7 @@ const MessageOnDiscordButton: React.FC<{
     unableToContactCount,
 }) => {
     const jam = useContext(JamSpecificContext)
-    const discordEnabled = true;//jam.discordEnabled ?? false;
+    const discordEnabled = jam.discordEnabled ?? true;
     const isLoggedIn = Boolean(useAuth());
     const userInfo = useUserInfo();
     const canPostAuthorBeDMd = unableToContactCount < 5; // Arbitrary number

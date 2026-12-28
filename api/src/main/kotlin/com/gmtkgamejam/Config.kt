@@ -1,16 +1,18 @@
 package com.gmtkgamejam
 
 import io.ktor.server.config.*
-import org.koin.core.component.KoinComponent
 
-//@Single
-// Manually wired up in DependencyInjection.kt because it needs config passing in!
-class Config(private val config: ApplicationConfig) : KoinComponent {
+class Config(private val config: ApplicationConfig) {
 
     /**
      * Get property string value
      */
     fun getString(key: String): String = config.property(key).getString()
+
+    /**
+     * Get optional property string value
+     */
+    fun getStringOrNull(key: String): String? = config.propertyOrNull(key)?.getString()
 
     /**
      * Get property list value

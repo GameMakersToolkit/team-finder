@@ -1,34 +1,31 @@
 package com.gmtkgamejam.repositories
 
-import com.gmtkgamejam.models.auth.AuthTokenSet
 import com.gmtkgamejam.models.posts.FavouritesList
-import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.UpdateOptions
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.litote.kmongo.eq
-import org.litote.kmongo.findOne
-import org.litote.kmongo.getCollectionOfName
-import org.litote.kmongo.updateOne
-
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.ReplaceOptions
+import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoCollection
+import kotlinx.coroutines.flow.firstOrNull
 
 interface FavouritesRepository {
-    fun getFavouritesByUserId(discordId: String): FavouritesList?
-    fun saveFavourites(favouritesToSave: FavouritesList)
+    suspend fun getFavouritesByUserId(discordId: String): FavouritesList?
+    suspend fun saveFavourites(favouritesToSave: FavouritesList)
 }
 
-@Single(createdAtStart = true)
-open class FavouritesRepositoryImpl(val client: MongoClient) : FavouritesRepository, KoinComponent {
+open class FavouritesRepositoryImpl(client: MongoClient) : FavouritesRepository {
     protected val col: MongoCollection<FavouritesList> = client
         .getDatabase("team-finder")
-        .getCollectionOfName("favourites")
+        .getCollection("favourites")
 
-    override fun getFavouritesByUserId(discordId: String): FavouritesList? {
-        return col.findOne(FavouritesList::discordId eq discordId)
+    override suspend fun getFavouritesByUserId(discordId: String): FavouritesList? {
+        return col.find(Filters.eq(FavouritesList::discordId.name, discordId)).firstOrNull()
     }
 
-    override fun saveFavourites(favouritesToSave: FavouritesList) {
-        col.updateOne(AuthTokenSet::discordId eq favouritesToSave.discordId, favouritesToSave, UpdateOptions().upsert(true))
+    override suspend fun saveFavourites(favouritesToSave: FavouritesList) {
+        col.replaceOne(
+            Filters.eq(FavouritesList::discordId.name, favouritesToSave.discordId),
+            favouritesToSave,
+            ReplaceOptions().upsert(true)
+        )
     }
 }

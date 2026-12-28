@@ -1,36 +1,28 @@
 package com.gmtkgamejam.repositories
 
 import com.gmtkgamejam.models.admin.BannedUser
-import com.mongodb.client.MongoClient
-import com.mongodb.client.MongoCollection
-import org.koin.core.annotation.Single
-import org.koin.core.component.KoinComponent
-import org.litote.kmongo.eq
-import org.litote.kmongo.getCollectionOfName
+import com.mongodb.client.model.Filters
+import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoCollection
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 interface AdminRepository {
-    fun banUser(bannedUser: BannedUser)
-    fun unbanUser(bannedUser: BannedUser)
+    suspend fun banUser(bannedUser: BannedUser)
+    suspend fun unbanUser(bannedUser: BannedUser)
 }
 
-@Single(createdAtStart = true)
-class AdminRepositoryImpl(val client: MongoClient) : AdminRepository, KoinComponent {
-    private val bannedUserCol: MongoCollection<BannedUser>
+class AdminRepositoryImpl(client: MongoClient) : AdminRepository {
+    private val bannedUserCol: MongoCollection<BannedUser> = client
+        .getDatabase("team-finder")
+        .getCollection("banned-users")
 
-    init {
-        val database = client.getDatabase("team-finder")
-        bannedUserCol = database.getCollectionOfName("banned-users")
-    }
-
-    override fun banUser(bannedUser: BannedUser) {
+    override suspend fun banUser(bannedUser: BannedUser) {
         bannedUser.bannedAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
         bannedUserCol.insertOne(bannedUser)
     }
 
-    override fun unbanUser(bannedUser: BannedUser) {
-        bannedUserCol.deleteMany(BannedUser::discordId eq bannedUser.discordId)
+    override suspend fun unbanUser(bannedUser: BannedUser) {
+        bannedUserCol.deleteMany(Filters.eq(BannedUser::discordId.name, bannedUser.discordId))
     }
-
 }

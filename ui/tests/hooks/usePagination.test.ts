@@ -17,6 +17,15 @@ describe("usePagination", () => {
     expect(result.current.nextPage).toBe(3);
   });
 
+  it("clamps maxPage and nextPage to 1 when total is 0", () => {
+    const { result } = renderHook(() => usePagination({ current: 1, total: 0 }));
+    expect(result.current.maxPage).toBe(1);
+    expect(result.current.canMoveBackward).toBe(false);
+    expect(result.current.canMoveForward).toBe(false);
+    expect(result.current.previousPage).toBe(1);
+    expect(result.current.nextPage).toBe(1);
+  });
+
   it("updates query params when moving page", () => {
     const { result } = renderHook(() => usePagination({ current: 2, total: 5 }));
     result.current.movePage(1);
